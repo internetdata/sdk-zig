@@ -10,7 +10,7 @@ It tells you what InternetData's databases say about an IP address, an AS or a d
 ## Getting Started
 
 ```bash
-zig fetch --save git+https://github.com/internetdata/sdk-zig#v2.20.0
+zig fetch --save git+https://github.com/internetdata/sdk-zig#v3.0.0
 ```
 
 Then add the module to whatever you are building, in `build.zig`:
@@ -24,7 +24,7 @@ Requires Zig **0.16.0**, **0.17.0** or **0.17.1**. Zig is pre-1.0 and its standa
 
 ## Usage
 
-**No API key needed to try it.** Without one a lookup answers the basics: `is_bogon`, `is_tor`, `is_relay` and `is_anycast`, Tor's and relay's detail, `location`, `asn` and `hostname`. A free key answers more: every field on its organization's first lookups each UTC day, then the basics. `company` and `abuse`, the address's company and its abuse contact, are a free key's full answers' or a paid plan's, and read empty without them.
+**No API key needed to try it.** Without one a lookup answers the basics: `is_bogon`, `is_tor`, `is_relay` and `is_anycast`, Tor's and relay's detail, `location`, `asn` and `hostname`. A free key answers more: every field on its organization's first lookups each UTC day, then the basics. `company` and `abuse`, the address's company and its abuse contact, are a free key's full answers' or a paid plan's, and read `null` without them.
 
 ```zig
 const std = @import("std");
@@ -73,8 +73,31 @@ defer result.deinit();
 std.debug.print("{}\n", .{result.value.is_vpn orelse false});    // true, on a paid plan
 std.debug.print("{s}\n", .{result.value.vpn.?.provider_name.?}); // Mullvad, on a paid plan
 std.debug.print("{s}\n", .{result.value.location.city.?});       // Vienna, on a paid plan
-std.debug.print("{s}\n", .{result.value.company.name});          // who uses the address, on a paid plan
+std.debug.print("{s}\n", .{result.value.company.?.name});        // who uses the address, on a paid plan
 ```
+
+A key's organization has a number of lookups that answer every field: a free key's for each UTC day, a paid key's its quota and overage cap. Past them the API keeps answering, with the basics and `cap_reached` true, and this library does not hand that back as an answer: the call fails with `error.QuotaExceeded`, status 200, and the answer, which has the basics, is in `diagnostics.result`. Pass a `Diagnostics` and catch it:
+
+```zig
+var diagnostics: internetdata.Diagnostics = .{};
+defer diagnostics.deinit();
+
+const result = client.lookupWith("146.70.116.130", .{ .diagnostics = &diagnostics }) catch |err| switch (err) {
+    error.QuotaExceeded => {
+        // This organization's lookups with every field are used up. With a capped
+        // answer (status 200) the basics are in `result`; a 429 (a keyless day
+        // spent) carries none.
+        if (diagnostics.result) |capped| {
+            std.debug.print("{s}: {s}\n", .{ capped.address.value.ip, capped.address.value.location.country });
+        }
+        return;
+    },
+    else => return err,
+};
+defer result.deinit();
+```
+
+The message is `this organization's lookups with every field are used up; this answer has the basics`. Nothing turns the raise off and the library never retries it. A lookup without a key, and a private or reserved address, never raise it: neither carries `cap_reached`. `lookupAsnWith`, `lookupDomainWith` and `myIpWith` raise it the same way, with `result.asn`, `result.domain` and `result.address`. A `Diagnostics` owns the answer: `deinit` frees it, and the next call it is passed to lets go of it first.
 
 The blanks around a key, a file's trailing newline among them, are dropped, and a key of blanks alone is no key at all. A key holding any other control character is refused: every call that would send it fails with `BadRequest` before anything leaves the client.
 
@@ -160,7 +183,7 @@ for (batch.keys(), batch.values()) |ip, entry| {
 }
 ```
 
-Results are keyed by address, in the order you first listed each one, so duplicates in your list collapse into a single entry and one address failing never loses the rest: it carries its error as its value, with the status the API would have given that address on its own.
+Results are keyed by address, in the order you first listed each one, so duplicates in your list collapse into a single entry and one address failing never loses the rest: it carries its error as its value, with the status the API would have given that address on its own. An entry answered with `cap_reached` true is that entry's `error.QuotaExceeded` too, status 200, and `failure.diagnostics.result.address` holds its answer, which has the basics; the batch returns with every other entry answered, and the `Batch` frees what its entries hold.
 
 How many chunks are in flight at once, and how many times a failed chunk is retried, are configurable per call:
 
@@ -193,7 +216,7 @@ var client = try internetdata.Client.init(gpa, io, .{
 var uncached = try internetdata.Client.init(gpa, io, .{ .cache = null });
 ```
 
-An answer with `trial_expired` or `cap_reached` true is cached for a minute at most, so a new day's full answers or a raised cap reach you within a minute.
+An answer with `cap_reached` true is cached for a minute at most, or for the TTL when that is shorter, so a new day's full answers or a raised cap reach you within a minute. A cached one raises `error.QuotaExceeded` again on each hit, so a busy address costs one request a minute, never one per call.
 
 Nothing else is cached. What your organization may download depends on the key, so a listing held from one client is not an answer for another.
 
@@ -340,7 +363,7 @@ const result = client.lookupWith("1.1.1.1", .{ .diagnostics = &diagnostics }) ca
 defer result.deinit();
 ```
 
-The error set is `BadRequest`, `Unauthorized`, `Forbidden`, `RateLimited`, `QuotaExceeded`, `ServerError` and `Network`, plus `OutOfMemory` from the allocator. `diagnostics.message()` is the API's own explanation, and a database call's result code, so a 403 there tells you whether it was `NOT_LICENSED`, `LICENSE_EXPIRED` or `IP_NOT_ALLOWED`, a call from an address the key or its organization does not allow.
+The error set is `BadRequest`, `Unauthorized`, `Forbidden`, `RateLimited`, `QuotaExceeded`, `ServerError` and `Network`, plus `OutOfMemory` from the allocator. `diagnostics.deinit()` frees the answer a capped lookup left in `diagnostics.result`, as above. `diagnostics.message()` is the API's own explanation, and a database call's result code, so a 403 there tells you whether it was `NOT_LICENSED`, `LICENSE_EXPIRED` or `IP_NOT_ALLOWED`, a call from an address the key or its organization does not allow.
 
 Retries and how many of them are per call as well as per client:
 
@@ -348,7 +371,7 @@ Retries and how many of them are per call as well as per client:
 const catalog = try client.database().list(.{ .retries = 4 });
 ```
 
-`RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are not the same thing. `RateLimited` carries `Retry-After`, and the library waits and retries it for you. `QuotaExceeded` doesn't, and the library never retries it: it is a lookup without a key past its address's allowance for the day, whose message says where a free key answers, or something in between, such as a proxy; a paid key past its overage cap gets `cap_reached` instead. Nothing else in the 4xx range is retried at all: a misspelled database ID is a 404, and asking for it three times gets the same answer three times.
+`RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are not the same thing. `RateLimited` carries `Retry-After`, and the library waits and retries it for you. `QuotaExceeded` doesn't, and the library never retries it. A 429 is a lookup without a key past its address's allowance for the day, whose message says where a free key answers, or something in between, such as a proxy; an answer with `cap_reached` true, a key past its organization's lookups with every field, raises it with status 200 and the answer in `diagnostics.result`, as above. Nothing else in the 4xx range is retried at all: a misspelled database ID is a 404, and asking for it three times gets the same answer three times.
 
 ### Timeouts
 
@@ -420,16 +443,15 @@ Each redirect URI must be https on a public host name, or http on a loopback add
 
 ### Absent is not false
 
-The basics leave out `is_vpn`, `is_hosting`, `is_cdn`, the four proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, the detail behind every flag but Tor's and relay's (`bot` among it), `whois`, `rwhois` and `hosted_domains`, `company` and `abuse`, and the rest of `location` and `asn`; a free-plan key's answer carries `trial_expired`, true once its organization's lookups of the UTC day that answer every field are used up, when the answer has the basics. A paid key's carries `cap_reached`, true once its organization's overage cap is reached, when the answer has the basics and isn't billed. `user_agent` is there only when the lookup sent one, with every field. Every member the API doesn't always send is optional, because your key decides which of them it sends, bar the last eight flags, `asn.type`, `company` and `abuse`: they keep their types until the next major, and read `false` or empty when the answer leaves them out, so `result.raw` is what shows whether it carried one. `null` means "not in your plan", not "checked, and no".
+The basics leave out `is_vpn`, `is_hosting`, `is_cdn`, the four proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, the detail behind every flag but Tor's and relay's (`bot` among it), `whois`, `rwhois` and `hosted_domains`, `company` and `abuse`, and the rest of `location` and `asn`, `asn.type` among it. Every one of them reads `null` when the answer leaves it out, never `false`, `""` or an empty object, and a member the API does serve as `false` is `false`. Every answer to a key carries `cap_reached`: false while it has every field, true once its organization's lookups with every field are used up, when the answer has the basics, and a lookup that reads a true one raises `error.QuotaExceeded` (above). `user_agent` is there only when the lookup sent one, with every field. `null` means "not in your plan", not "checked, and no".
 
 ```zig
 const vpn = result.value.is_vpn orelse false;    // when you only want the flag
 if (result.value.is_vpn == null) { ... }         // on the basics: not in your plan
 if (result.value.location.city == null) { ... }  // the same, inside an object every plan answers
-if (result.value.trial_expired == true) { ... }  // a free key's full answers are used up for the day
-if (result.value.cap_reached == true) { ... }    // a paid key is past its overage cap
-const ssh = result.value.is_ssh;                 // false on the basics, which leave it out
-const company = result.value.company.name;       // "" on the basics, which leave it out
+if (result.value.asn.type == null) { ... }       // the same, for the kind of network
+if (result.value.company == null) { ... }        // company and abuse are left out whole
+const ssh = result.value.is_ssh orelse false;    // null on the basics, which leave it out
 ```
 
 ## Other Libraries
