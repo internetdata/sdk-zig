@@ -155,8 +155,8 @@ pub const Stub = struct {
         gop.value_ptr.* = .{ .routes = values };
     }
 
-    /// A successful Unlimited lookup for one address, which is what most cases
-    /// want the stub to answer.
+    /// A successful lookup of the basics for one address, which is what most
+    /// cases want the stub to answer.
     pub fn routeLookup(self: *Stub, ip: []const u8) !void {
         try self.route(try self.printed("/{s}", .{ip}), .ok(try lookupBody(self.arena.allocator(), ip, "")));
     }
@@ -414,16 +414,15 @@ fn jsonMessage(gpa: Allocator, body: []const u8) ![]u8 {
     return try std.json.Stringify.valueAlloc(gpa, message, .{});
 }
 
-/// An Unlimited answer for `ip`: the members every plan answers, with no
-/// country and no announcement, and `extra` members after them.
+/// The answer to no key for `ip`: the basics, which carry no `company` or
+/// `abuse`, with no country and no announcement, and `extra` members after them.
 pub fn lookupBody(arena: Allocator, ip: []const u8, extra: []const u8) ![]const u8 {
     return std.fmt.allocPrint(arena,
         \\{{"ip":"{s}","is_bogon":false,"is_tor":false,"is_relay":false,"is_anycast":false,"tor":{{}},"relay":{{}},
         \\"location":{{"continent":"","continent_name":"","country":"","country_name":"","timezone":"",
         \\"currency_code":"","currency_name":"","currency_symbol":"","flag_emoji":"","flag_unicode":""}},
         \\"asn":{{"asn":0,"name":"","domain":"","type":"","prefix":"","country":"","rpki_status":""}},
-        \\"company":{{"name":"","domain":""}},
-        \\"hostname":"","abuse":{{"email":""}}{s}{s}}}
+        \\"hostname":""{s}{s}}}
     , .{ ip, if (extra.len > 0) "," else "", extra });
 }
 

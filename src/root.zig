@@ -3,10 +3,10 @@
 //! domain, and the licensed databases themselves, downloaded as CSV.GZ or MMDB.
 //!
 //! Start with `Client.init` and `Client.lookup`. No API key is needed: without
-//! one a lookup is on Unlimited, the free plan, with no daily or monthly cap.
-//! A batch needs a paid plan, and `Client.database()` a key carrying the
-//! `db.download` scope. `Client.oauth()` signs a person in, and never needs a
-//! key.
+//! one a lookup answers the basics, and a free key answers every field on its
+//! organization's first lookups each UTC day. A batch needs a paid plan, and
+//! `Client.database()` a key carrying the `db.download` scope. `Client.oauth()`
+//! signs a person in, and never needs a key.
 //!
 //! ```
 //! var threaded: std.Io.Threaded = .init(gpa, .{});

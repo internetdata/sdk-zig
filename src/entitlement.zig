@@ -35,8 +35,8 @@ pub const EntitlementPlan = struct {
     /// against it, and show `name`. The Data plan is a key per quota
     /// (`data_1`, `data_2` and on), each named Data.
     key: []const u8,
-    /// The plan's name as the site and console show it: `Unlimited` for the
-    /// free plan. Show this rather than a name built from `key`.
+    /// The plan's name as the site and console show it: `Free` for the free
+    /// plan. Show this rather than a name built from `key`.
     name: []const u8,
     /// The field tier, which decides how much of a lookup answer comes back:
     /// `free`, `starter`, `scale` or `max`.
@@ -54,10 +54,10 @@ pub const EntitlementUsage = struct {
     /// uncapped paid plan and is not the same as zero. Above the quota and
     /// below this, requests are served and billed as overage.
     hard_limit: ?i64,
-    /// When the current allowance period began. On the free plan, when its trial
-    /// began, or now before a first lookup starts it.
+    /// When the current allowance period began. On the free plan, the start of
+    /// the UTC day.
     window_start: []const u8,
-    /// When the allowance next resets. On the free plan, when its trial ends,
-    /// which it does once.
+    /// When the allowance next resets. On the free plan, the start of the next
+    /// UTC day.
     window_end: []const u8,
 };

@@ -200,6 +200,13 @@ fn expectLookupCase(gpa: std.mem.Allocator, value: anytype, case: corpus.LookupC
         }
     }
     for (case.expect.absent) |name| {
+        if (corpus.isHeldObject(name)) {
+            corpus.expectReadsEmptyObject(value, name) catch |err| {
+                std.debug.print("{s}: {s} must read EMPTY (held)\n", .{ case.name, name });
+                return err;
+            };
+            continue;
+        }
         const want: corpus.Member = if (corpus.isHeld(name)) .{ .flag = false } else .absent;
         std.testing.expectEqual(want, corpus.member(value, name)) catch |err| {
             std.debug.print("{s}: {s} must be {s}\n", .{ case.name, name, if (corpus.isHeld(name)) "FALSE (held)" else "ABSENT" });
@@ -220,6 +227,16 @@ fn expectLookupCase(gpa: std.mem.Allocator, value: anytype, case: corpus.LookupC
         if (case.body.object.contains(name)) continue;
         if (decoded.value.object.get(name)) |read| {
             try std.testing.expectEqual(false, read.bool);
+            _ = decoded.value.object.orderedRemove(name);
+        }
+    }
+    // A held company or abuse the body left out was read as an empty object, and
+    // encodes as one: required members "" and the rest left out.
+    for (corpus.held_objects) |name| {
+        if (case.body.object.contains(name)) continue;
+        if (decoded.value.object.get(name)) |read| {
+            try std.testing.expectEqual(std.json.Value.object, std.meta.activeTag(read));
+            for (read.object.values()) |inner| try std.testing.expectEqualStrings("", inner.string);
             _ = decoded.value.object.orderedRemove(name);
         }
     }

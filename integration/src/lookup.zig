@@ -5,9 +5,9 @@
 //! the spec requires are always there; a member a plan leaves out is ABSENT
 //! rather than false or zero, inside a shared object too; and a field the
 //! key's answer serves that the keyless one does not is null in the keyless
-//! result. The suite's key is on the free plan, whose trial answers every field
-//! and the rest Unlimited's, so which half a run sees is
-//! read off `trial_expired` rather than assumed.
+//! result. The suite's key is on the free plan, whose organization's first
+//! lookups of a UTC day answer every field and the rest the basics, so which
+//! half a run sees is read off `trial_expired` rather than assumed.
 
 const std = @import("std");
 const internetdata = @import("internetdata");
@@ -32,8 +32,16 @@ const held_flags = [_][]const u8{
     "is_bittorrent",
 };
 
+/// `company` and `abuse` keep their object types too: an answer that leaves one
+/// out reads it empty, so they cannot tell absent from served either.
+const held_objects = [_][]const u8{ "company", "abuse" };
+
+const held_members = held_flags ++ held_objects;
+
 fn isHeld(name: []const u8) bool {
-    for (held_flags) |held| {
+    // Asked at comptime once per member of the answer.
+    @setEvalBranchQuota(10_000);
+    for (held_members) |held| {
         if (std.mem.eql(u8, held, name)) return true;
     }
     return false;
@@ -54,7 +62,7 @@ test "a keyless lookup answers every plan's members and leaves the paid ones out
         try std.testing.expect(!result.value.is_bogon);
         try std.testing.expect(result.value.asn.asn > 0);
         try std.testing.expect(result.value.location.country.len == 2);
-        try expectKeylessLookup(result.value);
+        try expectKeylessLookup(result.value, result.raw);
         try expectServedAsDecoded(gpa, result.raw, result.value);
     }
 }
@@ -99,7 +107,7 @@ test "myIp answers keyless, and myEntitlement needs a key" {
     const mine = try rung.client.myIp();
     defer mine.deinit();
     try std.testing.expect(mine.value.ip.len > 0);
-    try expectKeylessLookup(mine.value);
+    try expectKeylessLookup(mine.value, mine.raw);
 
     var diagnostics: internetdata.Diagnostics = .{};
     try std.testing.expectError(error.Unauthorized, rung.client.myEntitlementWith(.{ .diagnostics = &diagnostics }));
@@ -123,7 +131,9 @@ test "a bogon is answered without touching the network" {
     // Computed rather than served, so it carries every member whatever the
     // plan, but for `trial_expired` and `cap_reached`, which mark a free-plan
     // or paid key's served answers, and `user_agent`, the verdict on a user
-    // agent sent with a lookup, so all three are always null here.
+    // agent sent with a lookup, so all three are always null here. The two
+    // held objects cannot tell absent from empty, so each of their optional
+    // members, which an absent object leaves null, must be there.
     inline for (comptime std.meta.fieldNames(internetdata.Answer)) |name| {
         const marker = comptime std.mem.eql(u8, name, "trial_expired") or std.mem.eql(u8, name, "cap_reached") or
             std.mem.eql(u8, name, "user_agent");
@@ -136,6 +146,18 @@ test "a bogon is answered without touching the network" {
             if (marker and value != null) {
                 std.debug.print("{s} must be null on a bogon\n", .{name});
                 return error.TestExpectedEqual;
+            }
+        }
+    }
+    inline for (held_objects) |name| {
+        const object = @field(result.value, name);
+        inline for (comptime std.meta.fieldNames(@TypeOf(object))) |inner_name| {
+            const inner = @field(object, inner_name);
+            if (comptime @typeInfo(@TypeOf(inner)) == .optional) {
+                if (inner == null) {
+                    std.debug.print("{s}.{s} must be present on a bogon\n", .{ name, inner_name });
+                    return error.TestExpectedEqual;
+                }
             }
         }
     }
@@ -167,7 +189,7 @@ test "a batch without a key is refused once, and its bogon still answered" {
     try std.testing.expectEqual(std.http.Method.POST, rung.proxy.seen()[0].method);
 }
 
-test "the key reaches the wire, and its answer says which half of the trial it is" {
+test "the key reaches the wire, and its answer says which half of the day's lookups it is" {
     try staging.require();
     const gpa = std.testing.allocator;
     const rung = try Rung.on(gpa, staging.upstream, staging.key(), .{});
@@ -181,10 +203,17 @@ test "the key reaches the wire, and its answer says which half of the trial it i
         std.debug.print("a free-plan key's answer carries no trial_expired\n", .{});
         return error.TestExpectedEqual;
     };
-    // The organization's trial is answered in full, and the rest as
-    // Unlimited's: which half a run sees depends on the trial.
+    // The organization's first lookups of the UTC day are answered in full, and
+    // the rest with the basics: which half a run sees depends on the day. The
+    // company and the abuse contact are in the full answers alone.
     try std.testing.expectEqual(!expired, result.value.is_vpn != null);
     try std.testing.expectEqual(!expired, result.value.location.city != null);
+    try std.testing.expectEqual(!expired, std.mem.indexOf(u8, result.raw, "\"company\":") != null);
+    try std.testing.expectEqual(!expired, std.mem.indexOf(u8, result.raw, "\"abuse\":") != null);
+    if (expired) {
+        try std.testing.expectEqualStrings("", result.value.company.name);
+        try std.testing.expectEqualStrings("", result.value.abuse.email);
+    }
     try expectServedAsDecoded(gpa, result.raw, result.value);
 }
 
@@ -272,9 +301,9 @@ test "a free-plan key's batch of one is answered" {
     }
 }
 
-/// What Unlimited leaves out of an address's answer, the paid members inside
-/// its shared objects included.
-fn expectKeylessLookup(answer: internetdata.Answer) !void {
+/// What the basics leave out of an address's answer, the paid members inside
+/// its shared objects included, and `company` and `abuse` whole.
+fn expectKeylessLookup(answer: internetdata.Answer, raw: []const u8) !void {
     inline for (.{
         "is_vpn",        "is_resproxy", "is_dcproxy", "is_mobproxy",  "is_pubproxy", "is_hosting", "is_cdn",  "vpn",
         "resproxy",      "dcproxy",     "mobproxy",   "pubproxy",     "hosting",     "cdn",        "carrier", "satellite",
@@ -296,6 +325,12 @@ fn expectKeylessLookup(answer: internetdata.Answer) !void {
     inline for (paid_location) |name| {
         try expectAbsent("location." ++ name, @field(answer.location, name));
     }
+    // Held objects: an answer without them reads each empty, and says so in `raw`.
+    try std.testing.expect(std.mem.indexOf(u8, raw, "\"company\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, raw, "\"abuse\"") == null);
+    try std.testing.expectEqualStrings("", answer.company.name);
+    try std.testing.expectEqualStrings("", answer.company.domain);
+    try std.testing.expectEqualStrings("", answer.abuse.email);
     try expectAbsent("company.type", answer.company.type);
     try expectAbsent("company.country", answer.company.country);
     inline for (.{ "name", "phone", "address", "country", "network", "validated", "unvalidated_since" }) |name| {

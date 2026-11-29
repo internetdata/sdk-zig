@@ -1730,7 +1730,12 @@ const wrong_answers = [_]Case{
     .{ .path = "/myip", .body = lookup_ok, .from = "\"is_bittorrent\":false", .to = "\"is_bittorrent\":\"true\"" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"type\":\"t\"", .to = "\"type\":5" },
     .{ .path = "/myip", .body = lookup_ok, .from = "\"hits\":3", .to = "\"hits\":\"3\"" },
-    .{ .path = "/myip", .body = lookup_ok, .from = "\"company\":{\"name\":\"c\",\"domain\":\"d\"},", .to = "" },
+    .{ .path = "/myip", .body = lookup_ok, .from = "\"company\":{\"name\":\"c\",\"domain\":\"d\"},", .to = "\"company\":null," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"company\":{\"name\":\"c\",\"domain\":\"d\"},", .to = "\"company\":\"c\"," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"company\":{\"name\":\"c\",\"domain\":\"d\"},", .to = "\"company\":{\"name\":\"c\"}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"abuse\":{\"email\":\"a\"},", .to = "\"abuse\":null," },
+    .{ .path = "/myip", .body = lookup_ok, .from = "\"abuse\":{\"email\":\"a\"},", .to = "\"abuse\":{}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"abuse\":{\"email\":\"a\"},", .to = "\"abuse\":[]," },
     .{ .path = "/asn/9009", .body = asn_ok, .from = "\"num_ips\":3", .to = "\"num_ips\":\"3\"" },
     .{ .path = "/asn/9009", .body = asn_ok, .from = "\"num_ips\":3", .to = "\"num_ips\":3,\"cap_reached\":1" },
     .{ .path = "/asn/9009", .body = asn_ok, .from = "\"peer_count\":1", .to = "\"peer_count\":\"1\"" },
@@ -1915,7 +1920,7 @@ test "a batch entry with a member of the wrong type or missing fails that addres
     defer harness.deinit();
     const body = try harness.stub.printed("{{\"results\":{{\"1.1.1.1\":{s},\"8.8.8.8\":{s},\"9.9.9.9\":{s}}}}}", .{
         try lookupBody(harness, "1.1.1.1", "\"dcproxy\":{\"hits\":\"3\"}"),
-        try std.mem.replaceOwned(u8, harness.stub.arena.allocator(), try lookupBody(harness, "8.8.8.8", ""), "\"hostname\":\"\",", ""),
+        try std.mem.replaceOwned(u8, harness.stub.arena.allocator(), try lookupBody(harness, "8.8.8.8", ""), "\"hostname\":", "\"hostnam\":"),
         try lookupBody(harness, "9.9.9.9", "\"vpn\":{\"last_seen\":\"2026-10-20\"}"),
     });
     try harness.stub.route("/batch", .{ .body = body, .verbatim = true });
@@ -1938,7 +1943,7 @@ test "a batch entry with a member of the wrong type or missing fails that addres
     try std.testing.expect(batch.get("9.9.9.9").? == .ok);
 }
 
-test "an Unlimited answer without the eight paid flags reads, in a lookup, myIp and every batch entry" {
+test "an answer of the basics, without the eight paid flags, company and abuse, reads in a lookup, myIp and every batch entry" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
     defer harness.deinit();
@@ -1946,7 +1951,7 @@ test "an Unlimited answer without the eight paid flags reads, in a lookup, myIp 
     try harness.stub.route("/myip", .{ .body = try lookupBody(harness, "1.1.1.1", "") });
     const batched = try harness.stub.printed("{{\"results\":{{\"8.8.8.8\":{s},\"9.9.9.9\":{s}}}}}", .{
         try lookupBody(harness, "8.8.8.8", ""),
-        try lookupBody(harness, "9.9.9.9", "\"is_ssh\":true"),
+        try lookupBody(harness, "9.9.9.9", "\"is_ssh\":true,\"company\":{\"name\":\"n\",\"domain\":\"d\"},\"abuse\":{\"email\":\"e\"}"),
     });
     try harness.stub.route("/batch", .{ .body = batched, .verbatim = true });
     var client = try harness.client(.{ .retries = 0, .cache = null });
@@ -1966,11 +1971,18 @@ test "an Unlimited answer without the eight paid flags reads, in a lookup, myIp 
     try expectNoPaidFlags(first);
     try std.testing.expectEqual(true, second.value.is_ssh);
     try std.testing.expectEqual(false, second.value.is_smtp);
+    try std.testing.expectEqualStrings("n", second.value.company.name);
+    try std.testing.expectEqualStrings("e", second.value.abuse.email);
     try std.testing.expectEqual(3, harness.stub.callCount());
 }
 
 fn expectNoPaidFlags(answer: internetdata.Lookup) !void {
     try std.testing.expect(std.mem.indexOf(u8, answer.raw, "\"is_bot\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, answer.raw, "\"company\"") == null);
+    try std.testing.expect(std.mem.indexOf(u8, answer.raw, "\"abuse\"") == null);
+    try std.testing.expectEqualStrings("", answer.value.company.name);
+    try std.testing.expectEqualStrings("", answer.value.company.domain);
+    try std.testing.expectEqualStrings("", answer.value.abuse.email);
     inline for (comptime std.meta.fieldNames(internetdata.Answer)) |name| {
         if (comptime support.corpus.isHeld(name)) {
             try std.testing.expectEqual(false, @field(answer.value, name));

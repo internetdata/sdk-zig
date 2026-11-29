@@ -36,12 +36,15 @@ pub const CacheOptions = struct {
 };
 
 pub const Options = struct {
-    /// Without one a lookup is on Unlimited, the free plan, with no daily or
-    /// monthly cap: the flags and detail every plan answers, `location`, `asn`,
-    /// `company` and `abuse`. A batch needs a key on a paid plan, and the
-    /// database calls one carrying the `db.download` scope; a client built
-    /// without one sends no `Authorization` header at all, rather than refusing
-    /// to build. `oauth()` never sends one.
+    /// Without one a lookup answers the basics: the flags and detail every
+    /// plan answers, `location`, `asn` and `hostname`, until the address's
+    /// daily allowance is used up, and then `error.QuotaExceeded`. `company`
+    /// and `abuse` are a free key's full answers' or a paid plan's, and read
+    /// empty without them. A free key answers every field on its
+    /// organization's first lookups each UTC day, then the basics. A batch
+    /// needs a key on a paid plan, and the database calls one carrying the
+    /// `db.download` scope; a client built without one sends no `Authorization`
+    /// header at all, rather than refusing to build. `oauth()` never sends one.
     api_key: ?[]const u8 = null,
     /// Without a trailing slash, or with any number of them. `oauth()` goes to
     /// its host's apex: `api.` dropped, `api-<env>.` becoming `<env>.`, and any
@@ -83,7 +86,7 @@ pub const CallOptions = struct {
     /// `BUILD_GONE` in `diagnostics`.
     build: ?[]const u8 = null,
     /// The `User-Agent` header of the request you are deciding on, sent as
-    /// `user_agent`. With every field, on a paid plan or the trial, the answer
+    /// `user_agent`. With every field, on a paid plan or a free key's full answers, the answer
     /// then carries `user_agent`: the agent it names, and whether the address
     /// bears that out. Read by `lookupWith` and `myIpWith`; `lookupAsnWith`,
     /// `lookupDomainWith` and `myEntitlementWith` refuse one with
@@ -464,7 +467,7 @@ pub const Client = struct {
     ///
     /// Usage counts against the ALLOWANCE WINDOW - on a paid plan the
     /// anniversary of the subscription, not the calendar month and not the
-    /// billing period, and on the free plan its trial's window - and it is the same
+    /// billing period, and on the free plan the UTC day - and it is the same
     /// number a lookup is gated on.
     ///
     /// Deliberately NOT cached: the whole point is what has been spent, and a

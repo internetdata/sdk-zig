@@ -37,12 +37,21 @@ test "live lookup" {
     try std.testing.expectEqualStrings("146.70.116.130", result.value.ip);
     try std.testing.expect(!result.value.is_bogon);
     try std.testing.expect(result.value.asn.asn > 0);
-    // The eight flags of a paid plan or the trial: served with every field, and
-    // left out of Unlimited's answer, where a plain bool reads false.
+    // The eight flags, `company` and `abuse` of a paid plan or a free key's full
+    // answers: served with every field, and left out of the basics, where a plain
+    // bool reads false and an object reads empty.
     inline for (.{ "is_bot", "is_carrier", "is_satellite", "is_ssh", "is_smtp", "is_web", "is_dns_resolver", "is_bittorrent" }) |name| {
         const served = std.mem.indexOf(u8, result.raw, "\"" ++ name ++ "\":") != null;
         try std.testing.expectEqual(result.value.is_vpn != null, served);
         if (!served) try std.testing.expectEqual(false, @field(result.value, name));
+    }
+    inline for (.{ "company", "abuse" }) |name| {
+        const served = std.mem.indexOf(u8, result.raw, "\"" ++ name ++ "\":") != null;
+        try std.testing.expectEqual(result.value.is_vpn != null, served);
+    }
+    if (std.mem.indexOf(u8, result.raw, "\"company\":") == null) {
+        try std.testing.expectEqualStrings("", result.value.company.name);
+        try std.testing.expectEqualStrings("", result.value.abuse.email);
     }
     if (key.len == 0) {
         // The one assertion a stub cannot make honestly: an answer without a key

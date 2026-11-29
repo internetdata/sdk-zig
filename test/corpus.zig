@@ -83,6 +83,41 @@ pub fn isHeld(name: []const u8) bool {
     return false;
 }
 
+/// `company` and `abuse` are held at their object types too, so an answer that
+/// leaves one out reads it as an empty object, and the corpus's `absent` asserts
+/// that instead.
+pub const held_objects = [_][]const u8{ "company", "abuse" };
+
+pub fn isHeldObject(name: []const u8) bool {
+    for (held_objects) |held| {
+        if (std.mem.eql(u8, held, name)) return true;
+    }
+    return false;
+}
+
+/// Fails unless the member of `value` called `name`, a struct whose required
+/// members are strings, reads empty: each of them "" and each other member null.
+pub fn expectReadsEmptyObject(value: anytype, name: []const u8) !void {
+    const T = @TypeOf(value);
+    inline for (comptime std.meta.fieldNames(T)) |field_name| {
+        if (std.mem.eql(u8, field_name, name)) {
+            const held = @field(value, field_name);
+            // Every field of every answer type is compiled, so only an object is walked.
+            if (comptime @typeInfo(@TypeOf(held)) != .@"struct") return error.TestExpectedEqual;
+            inline for (comptime std.meta.fieldNames(@TypeOf(held))) |inner_name| {
+                const inner = @field(held, inner_name);
+                if (comptime @typeInfo(@TypeOf(inner)) == .optional) {
+                    try std.testing.expect(inner == null);
+                } else if (comptime @TypeOf(inner) == []const u8) {
+                    try std.testing.expectEqualStrings("", inner);
+                }
+            }
+            return;
+        }
+    }
+    return error.TestExpectedEqual;
+}
+
 /// `asn.type` is held at its `[]const u8` type too, so an answer that leaves it out
 /// reads it empty, and the corpus's `absentIn` asserts that instead.
 pub fn isHeldIn(object: []const u8, name: []const u8) bool {
