@@ -60,6 +60,19 @@ const rules = [_]Entry{
     // still builds, and the decoder refuses an answer without them.
     .{ .T = lookup.Asn, .name = "country", .required = true, .non_null = true },
     .{ .T = lookup.Asn, .name = "rpki_status", .required = true, .non_null = true },
+    // Members an answer leaves out when it has the basics only, so they read null; the
+    // spec marks none nullable, so a null the wire sends is still refused.
+    .{ .T = lookup.Answer, .name = "is_bot", .non_null = true },
+    .{ .T = lookup.Answer, .name = "is_carrier", .non_null = true },
+    .{ .T = lookup.Answer, .name = "is_satellite", .non_null = true },
+    .{ .T = lookup.Answer, .name = "is_ssh", .non_null = true },
+    .{ .T = lookup.Answer, .name = "is_smtp", .non_null = true },
+    .{ .T = lookup.Answer, .name = "is_web", .non_null = true },
+    .{ .T = lookup.Answer, .name = "is_dns_resolver", .non_null = true },
+    .{ .T = lookup.Answer, .name = "is_bittorrent", .non_null = true },
+    .{ .T = lookup.Answer, .name = "company", .non_null = true },
+    .{ .T = lookup.Answer, .name = "abuse", .non_null = true },
+    .{ .T = lookup.Asn, .name = "type", .non_null = true },
     // Seen days, `format: date` since spec 2026.11.23: still strings, held to the form.
     .{ .T = lookup.ClassDetail, .name = "last_seen", .form = .date },
     .{ .T = lookup.ProxyDetail, .name = "first_seen", .form = .date },

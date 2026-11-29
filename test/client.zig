@@ -1362,7 +1362,7 @@ test "absent and false are different values" {
     try std.testing.expectEqual(@as(?bool, null), free_tier.value.is_hosting);
     try std.testing.expectEqual(false, free_tier.value.is_hosting orelse false);
     try std.testing.expectEqual(@as(?[]const u8, null), free_tier.value.location.city);
-    try std.testing.expectEqual(@as(?bool, null), free_tier.value.abuse.validated);
+    try std.testing.expect(free_tier.value.abuse == null);
 
     const served = try client.lookup("8.8.4.4");
     defer served.deinit();
@@ -1943,7 +1943,7 @@ test "a batch entry with a member of the wrong type or missing fails that addres
     try std.testing.expect(batch.get("9.9.9.9").? == .ok);
 }
 
-test "an answer of the basics, without the eight paid flags, company and abuse, reads in a lookup, myIp and every batch entry" {
+test "an answer of the basics, without the eight paid flags, asn.type, company and abuse, reads them null in a lookup, myIp and every batch entry" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
     defer harness.deinit();
@@ -1969,10 +1969,10 @@ test "an answer of the basics, without the eight paid flags, company and abuse, 
     try expectNoPaidFlags(looked_up);
     try expectNoPaidFlags(mine);
     try expectNoPaidFlags(first);
-    try std.testing.expectEqual(true, second.value.is_ssh);
-    try std.testing.expectEqual(false, second.value.is_smtp);
-    try std.testing.expectEqualStrings("n", second.value.company.name);
-    try std.testing.expectEqualStrings("e", second.value.abuse.email);
+    try std.testing.expectEqual(@as(?bool, true), second.value.is_ssh);
+    try std.testing.expectEqual(@as(?bool, null), second.value.is_smtp);
+    try std.testing.expectEqualStrings("n", second.value.company.?.name);
+    try std.testing.expectEqualStrings("e", second.value.abuse.?.email);
     try std.testing.expectEqual(3, harness.stub.callCount());
 }
 
@@ -1980,13 +1980,10 @@ fn expectNoPaidFlags(answer: internetdata.Lookup) !void {
     try std.testing.expect(std.mem.indexOf(u8, answer.raw, "\"is_bot\"") == null);
     try std.testing.expect(std.mem.indexOf(u8, answer.raw, "\"company\"") == null);
     try std.testing.expect(std.mem.indexOf(u8, answer.raw, "\"abuse\"") == null);
-    try std.testing.expectEqualStrings("", answer.value.company.name);
-    try std.testing.expectEqualStrings("", answer.value.company.domain);
-    try std.testing.expectEqualStrings("", answer.value.abuse.email);
-    inline for (comptime std.meta.fieldNames(internetdata.Answer)) |name| {
-        if (comptime support.corpus.isHeld(name)) {
-            try std.testing.expectEqual(false, @field(answer.value, name));
-        }
+    try std.testing.expect(answer.value.company == null);
+    try std.testing.expect(answer.value.abuse == null);
+    inline for (.{ "is_bot", "is_carrier", "is_satellite", "is_ssh", "is_smtp", "is_web", "is_dns_resolver", "is_bittorrent" }) |name| {
+        try std.testing.expectEqual(@as(?bool, null), @field(answer.value, name));
     }
 }
 

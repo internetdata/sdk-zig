@@ -10,11 +10,10 @@ const Allocator = std.mem.Allocator;
 /// could not check", so `null` and `false` are genuinely different answers:
 /// `null` is "not in your plan", `false` is "checked, and no". This is the
 /// single most important semantic in the library, and it is why every
-/// tier-gated flag is a `?bool` rather than a `bool` (bar the eight `is_bot`
-/// documents), and every paid member of a shared object (`location.city`,
-/// `company.type`) an optional too. `company` and `abuse` are paid members that
-/// hold their object type the same way: an answer that leaves one out reads it
-/// empty, `result.raw` showing whether it was served.
+/// tier-gated flag is a `?bool` rather than a `bool`, and every paid member of a
+/// shared object (`location.city`, `asn.type`, `company.type`) and every paid
+/// object (`company`, `abuse`) an optional too: an answer that leaves one out
+/// (the basics) reads it null, never `false`, `""` or an empty object.
 /// `orelse` is the reader for callers who only want to know whether an address
 /// is flagged:
 ///
@@ -25,6 +24,10 @@ const Allocator = std.mem.Allocator;
 /// A detail object that is present but empty (every field null) means the flag
 /// above it is false, and so does an empty `web`. A populated one always
 /// carries every one of its keys, empty values included.
+///
+/// An answer whose `cap_reached` is true has the basics only: a lookup that reads
+/// one raises `error.QuotaExceeded` and hands it back as `Diagnostics.result`,
+/// so it is never read as a full answer by accident.
 ///
 /// Mirrors `components.schemas.LookupResponse` in spec/openapi.yaml. Field names
 /// are the wire names, so `std.json` matches them without a rename table, and a
@@ -46,26 +49,25 @@ pub const Answer = struct {
     is_cdn: ?bool = null,
     /// Bot IP: an automated client's address, such as a search engine's or an AI
     /// company's crawler, an uptime monitor, an internet scanner or a webhook
-    /// sender. `bot` says whose. On a paid plan or a free key's full answers.
-    /// These eight flags (`is_bot` to `is_bittorrent`) keep their `bool` type
-    /// until the next major, so an answer that leaves them out (the basics)
-    /// reads false; `raw` shows whether the answer carried one.
-    is_bot: bool = false,
+    /// sender. `bot` says whose. On a paid plan or a free key's full answers;
+    /// null when the answer leaves it out (the basics), as for the seven flags
+    /// below it.
+    is_bot: ?bool = null,
     is_anycast: bool,
     /// Carrier IP: a mobile carrier's address space. On a paid plan or a free key's full answers.
-    is_carrier: bool = false,
+    is_carrier: ?bool = null,
     /// Satellite IP: a satellite operator's address space. On a paid plan or a free key's full answers.
-    is_satellite: bool = false,
+    is_satellite: ?bool = null,
     /// SSH IP: an SSH server answered here. On a paid plan or a free key's full answers.
-    is_ssh: bool = false,
+    is_ssh: ?bool = null,
     /// SMTP IP: a mail server answered here. On a paid plan or a free key's full answers.
-    is_smtp: bool = false,
+    is_smtp: ?bool = null,
     /// Web IP: a web server answered here on port 80 or 443. On a paid plan or a free key's full answers.
-    is_web: bool = false,
+    is_web: ?bool = null,
     /// DNS Resolver IP: an open DNS resolver answered here. On a paid plan or a free key's full answers.
-    is_dns_resolver: bool = false,
+    is_dns_resolver: ?bool = null,
     /// BitTorrent IP: a BitTorrent client was seen here in the last 90 days. On a paid plan or a free key's full answers.
-    is_bittorrent: bool = false,
+    is_bittorrent: ?bool = null,
     vpn: ?ClassDetail = null,
     tor: ClassDetail,
     relay: ClassDetail,
@@ -88,18 +90,15 @@ pub const Answer = struct {
     bittorrent: ?BitTorrentDetail = null,
     location: Location,
     asn: Asn,
-    /// Who uses the address, on a paid plan or a free key's full answers. An
-    /// answer that leaves it out (the basics) reads as an empty `Company`, which
-    /// keeps its type until the next major; `raw` shows whether it was served.
-    company: Company = .{ .name = "", .domain = "" },
+    /// Who uses the address, on a paid plan or a free key's full answers; null
+    /// when the answer leaves it out (the basics).
+    company: ?Company = null,
     /// The name the address's reverse DNS (PTR) record points to, empty when it
     /// has none.
     hostname: []const u8,
     /// Where to report abuse from the address, on a paid plan or a free key's
-    /// full answers. An answer that leaves it out (the basics) reads as an
-    /// empty `AbuseContact`, which keeps its type until the next major; `raw`
-    /// shows whether it was served.
-    abuse: AbuseContact = .{ .email = "" },
+    /// full answers; null when the answer leaves it out (the basics).
+    abuse: ?AbuseContact = null,
     whois: ?Whois = null,
     rwhois: ?Rwhois = null,
     hosted_domains: ?HostedDomains = null,
@@ -107,13 +106,11 @@ pub const Answer = struct {
     /// address bears it out; on a paid plan or a free key's full answers, and
     /// only when one was sent. A bogon is answered locally and never carries one.
     user_agent: ?UserAgentVerdict = null,
-    /// On answers to a key on the free plan only: false while its organization's
-    /// lookups of the UTC day answer every field, true once those are used up
-    /// and the answer has the basics.
-    trial_expired: ?bool = null,
-    /// On answers to a key on a paid plan only: false while the answer has every
-    /// field, true once its organization's overage cap is reached and the answer
-    /// has the basics. Lookups answered past the cap are not billed.
+    /// On every answer to a key, and on no other: false while the answer has
+    /// every field, true once its organization's allowance is used up (a free
+    /// key's full answers for the UTC day, a paid key's quota or overage cap)
+    /// and the answer has the basics. A paid key's lookups answered past it are
+    /// not billed. A lookup that reads a true one raises `error.QuotaExceeded`.
     cap_reached: ?bool = null,
 };
 
@@ -351,8 +348,8 @@ pub const Asn = struct {
     /// The AS operator's own domain.
     domain: []const u8,
     /// The kind of network it runs, e.g. `isp` or `hosting`. On a paid plan or a
-    /// free key's full answers; an answer that leaves it out reads empty.
-    type: []const u8 = "",
+    /// free key's full answers; null when the answer leaves it out.
+    type: ?[]const u8 = null,
     /// The announced prefix covering the address.
     prefix: []const u8,
     /// The country its registry assigned it to.
@@ -516,8 +513,6 @@ pub const AsnAnswer = struct {
     /// How many registered domains it hosts, and the 10 most popular.
     hosted_domains: ?AsnHostedDomains = null,
     /// As on `Answer`.
-    trial_expired: ?bool = null,
-    /// As on `Answer`.
     cap_reached: ?bool = null,
 };
 
@@ -575,8 +570,6 @@ pub const DomainAnswer = struct {
     redirects: ?DomainRedirects = null,
     /// The registered domains whose home page links to it.
     backlinks: ?DomainBacklinks = null,
-    /// As on `Answer`.
-    trial_expired: ?bool = null,
     /// As on `Answer`.
     cap_reached: ?bool = null,
 };
@@ -713,10 +706,14 @@ pub fn Served(comptime T: type) type {
         raw: []const u8,
         arena: *std.heap.ArenaAllocator,
 
+        /// Frees the answer and everything behind it. Reads nothing of `self`
+        /// once the arena is freed, since a capped answer's own copy of this
+        /// struct lives inside that arena (`Diagnostics.result`).
         pub fn deinit(self: @This()) void {
-            const gpa = self.arena.child_allocator;
-            self.arena.deinit();
-            gpa.destroy(self.arena);
+            const arena = self.arena;
+            const gpa = arena.child_allocator;
+            arena.deinit();
+            gpa.destroy(arena);
         }
     };
 }
@@ -742,7 +739,7 @@ pub fn parseServed(comptime T: type, gpa: Allocator, body: []const u8) ParseErro
 /// every flag present and false, every detail object present and empty, `web`
 /// empty, and location, AS, company, abuse contact and both registry records
 /// with every member empty, `hostname` empty and `hosted_domains` 0 with no
-/// domains. `user_agent`, `trial_expired` and `cap_reached` describe a served
+/// domains. `user_agent` and `cap_reached` describe a served
 /// answer, so they stay null.
 ///
 /// This is deliberately the WIDEST shape regardless of your plan, so a caller
@@ -892,7 +889,7 @@ test "a required member a struct literal may leave out is still required on the 
 test "is_bot and a paid answer's bot are read" {
     const free = try parseServed(Answer, std.testing.allocator, basics ++ "}");
     defer free.deinit();
-    try std.testing.expectEqual(false, free.value.is_bot);
+    try std.testing.expectEqual(@as(?bool, null), free.value.is_bot);
     try std.testing.expect(free.value.bot == null);
 
     const paid = try parseServed(Answer, std.testing.allocator, withMember(
@@ -909,39 +906,50 @@ test "is_bot and a paid answer's bot are read" {
     try std.testing.expectEqualStrings("list", bot.verified_by.?);
 }
 
-const held_flags = [_][]const u8{
+const paid_flags = [_][]const u8{
     "is_bot",  "is_carrier", "is_satellite",    "is_ssh",
     "is_smtp", "is_web",     "is_dns_resolver", "is_bittorrent",
 };
 
-test "an answer without the eight paid flags reads them false, and one with them reads as served" {
+test "an answer without the eight paid flags reads them null, and one with them reads as served" {
     const gpa = std.testing.allocator;
     const without = try parseServed(Answer, gpa, basics ++ "}");
     defer without.deinit();
-    inline for (held_flags) |name| try std.testing.expectEqual(false, @field(without.value, name));
+    inline for (paid_flags) |name| try std.testing.expectEqual(@as(?bool, null), @field(without.value, name));
 
     const all_true = comptime blk: {
         var members: []const u8 = "";
-        for (held_flags) |name| members = members ++ (if (members.len > 0) "," else "") ++ "\"" ++ name ++ "\":true";
+        for (paid_flags) |name| members = members ++ (if (members.len > 0) "," else "") ++ "\"" ++ name ++ "\":true";
         break :blk members;
     };
     const with = try parseServed(Answer, gpa, withMember(all_true));
     defer with.deinit();
-    inline for (held_flags) |name| try std.testing.expectEqual(true, @field(with.value, name));
+    inline for (paid_flags) |name| try std.testing.expectEqual(@as(?bool, true), @field(with.value, name));
+
+    // A served false is false, not absent.
+    const all_false = comptime blk: {
+        var members: []const u8 = "";
+        for (paid_flags) |name| members = members ++ (if (members.len > 0) "," else "") ++ "\"" ++ name ++ "\":false";
+        break :blk members;
+    };
+    const falsy = try parseServed(Answer, gpa, withMember(all_false));
+    defer falsy.deinit();
+    inline for (paid_flags) |name| try std.testing.expectEqual(@as(?bool, false), @field(falsy.value, name));
 
     // Each one alone, so a member read as its neighbor's is caught.
-    inline for (held_flags) |name| {
+    inline for (paid_flags) |name| {
         const alone = try parseServed(Answer, gpa, withMember("\"" ++ name ++ "\":true"));
         defer alone.deinit();
-        inline for (held_flags) |other| {
-            try std.testing.expectEqual(comptime std.mem.eql(u8, name, other), @field(alone.value, other));
+        inline for (paid_flags) |other| {
+            const want: ?bool = if (comptime std.mem.eql(u8, name, other)) true else null;
+            try std.testing.expectEqual(want, @field(alone.value, other));
         }
     }
 }
 
 test "a paid flag present as a string, a number or null is still refused" {
     const gpa = std.testing.allocator;
-    inline for (held_flags) |name| {
+    inline for (paid_flags) |name| {
         inline for ([_][]const u8{ "\"false\"", "\"true\"", "1", "0", "null", "[]", "{}" }) |bad| {
             try std.testing.expectError(
                 error.Malformed,
@@ -951,51 +959,55 @@ test "a paid flag present as a string, a number or null is still refused" {
     }
 }
 
-test "an answer without asn.type reads it empty, and a wrong type is still refused" {
+test "an answer without asn.type reads it null, and a wrong type or a null is still refused" {
     const gpa = std.testing.allocator;
     const body = try std.mem.replaceOwned(u8, gpa, basics ++ "}", "\"type\":\"\",", "");
     defer gpa.free(body);
     try std.testing.expect(!std.mem.eql(u8, body, basics ++ "}"));
     const without = try parseServed(Answer, gpa, body);
     defer without.deinit();
-    try std.testing.expectEqualStrings("", without.value.asn.type);
+    try std.testing.expectEqual(@as(?[]const u8, null), without.value.asn.type);
 
     const typed = try std.mem.replaceOwned(u8, gpa, basics ++ "}", "\"type\":\"\"", "\"type\":\"hosting\"");
     defer gpa.free(typed);
     const served = try parseServed(Answer, gpa, typed);
     defer served.deinit();
-    try std.testing.expectEqualStrings("hosting", served.value.asn.type);
+    try std.testing.expectEqualStrings("hosting", served.value.asn.type.?);
 
-    const number = try std.mem.replaceOwned(u8, gpa, basics ++ "}", "\"type\":\"\"", "\"type\":1");
-    defer gpa.free(number);
-    try std.testing.expectError(error.Malformed, parseServed(Answer, gpa, number));
+    // Served empty is empty, not absent.
+    const blank = try parseServed(Answer, gpa, basics ++ "}");
+    defer blank.deinit();
+    try std.testing.expectEqualStrings("", blank.value.asn.type.?);
+
+    inline for ([_][]const u8{ "1", "null", "{}", "false" }) |bad| {
+        const wrong = try std.mem.replaceOwned(u8, gpa, basics ++ "}", "\"type\":\"\"", "\"type\":" ++ bad);
+        defer gpa.free(wrong);
+        try std.testing.expectError(error.Malformed, parseServed(Answer, gpa, wrong));
+    }
 }
 
-test "an answer without company and abuse reads them empty, and one with them reads as served" {
+test "an answer without company and abuse reads them null, and one with them reads as served" {
     const gpa = std.testing.allocator;
     const without = try parseServed(Answer, gpa, basics ++ "}");
     defer without.deinit();
-    try std.testing.expectEqualStrings("", without.value.company.name);
-    try std.testing.expectEqualStrings("", without.value.company.domain);
-    try std.testing.expectEqual(@as(?[]const u8, null), without.value.company.type);
-    try std.testing.expectEqualStrings("", without.value.abuse.email);
-    try std.testing.expectEqual(@as(?[]const u8, null), without.value.abuse.name);
+    try std.testing.expect(without.value.company == null);
+    try std.testing.expect(without.value.abuse == null);
     try std.testing.expect(std.mem.indexOf(u8, without.raw, "\"company\"") == null);
     try std.testing.expect(std.mem.indexOf(u8, without.raw, "\"abuse\"") == null);
 
     // Each one alone, so one read as the other's is caught.
     const company = try parseServed(Answer, gpa, withMember("\"company\":{\"name\":\"n\",\"domain\":\"d\",\"type\":\"isp\"}"));
     defer company.deinit();
-    try std.testing.expectEqualStrings("n", company.value.company.name);
-    try std.testing.expectEqualStrings("d", company.value.company.domain);
-    try std.testing.expectEqualStrings("isp", company.value.company.type.?);
-    try std.testing.expectEqualStrings("", company.value.abuse.email);
+    try std.testing.expectEqualStrings("n", company.value.company.?.name);
+    try std.testing.expectEqualStrings("d", company.value.company.?.domain);
+    try std.testing.expectEqualStrings("isp", company.value.company.?.type.?);
+    try std.testing.expect(company.value.abuse == null);
 
     const abuse = try parseServed(Answer, gpa, withMember("\"abuse\":{\"email\":\"a@b\",\"validated\":true}"));
     defer abuse.deinit();
-    try std.testing.expectEqualStrings("a@b", abuse.value.abuse.email);
-    try std.testing.expectEqual(@as(?bool, true), abuse.value.abuse.validated);
-    try std.testing.expectEqualStrings("", abuse.value.company.name);
+    try std.testing.expectEqualStrings("a@b", abuse.value.abuse.?.email);
+    try std.testing.expectEqual(@as(?bool, true), abuse.value.abuse.?.validated);
+    try std.testing.expect(abuse.value.company == null);
 }
 
 test "a company or an abuse contact present as null or the wrong type, or without its own members, is still refused" {

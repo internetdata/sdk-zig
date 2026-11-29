@@ -63,67 +63,6 @@ pub const BogonResponse = struct {
     answer: std.json.Value,
 };
 
-/// Held at their public `bool` type until the next major, so an answer that
-/// leaves one out reads false and the corpus's `absent` asserts that instead.
-pub const held_flags = [_][]const u8{
-    "is_bot",
-    "is_carrier",
-    "is_satellite",
-    "is_ssh",
-    "is_smtp",
-    "is_web",
-    "is_dns_resolver",
-    "is_bittorrent",
-};
-
-pub fn isHeld(name: []const u8) bool {
-    for (held_flags) |held| {
-        if (std.mem.eql(u8, held, name)) return true;
-    }
-    return false;
-}
-
-/// `company` and `abuse` are held at their object types too, so an answer that
-/// leaves one out reads it as an empty object, and the corpus's `absent` asserts
-/// that instead.
-pub const held_objects = [_][]const u8{ "company", "abuse" };
-
-pub fn isHeldObject(name: []const u8) bool {
-    for (held_objects) |held| {
-        if (std.mem.eql(u8, held, name)) return true;
-    }
-    return false;
-}
-
-/// Fails unless the member of `value` called `name`, a struct whose required
-/// members are strings, reads empty: each of them "" and each other member null.
-pub fn expectReadsEmptyObject(value: anytype, name: []const u8) !void {
-    const T = @TypeOf(value);
-    inline for (comptime std.meta.fieldNames(T)) |field_name| {
-        if (std.mem.eql(u8, field_name, name)) {
-            const held = @field(value, field_name);
-            // Every field of every answer type is compiled, so only an object is walked.
-            if (comptime @typeInfo(@TypeOf(held)) != .@"struct") return error.TestExpectedEqual;
-            inline for (comptime std.meta.fieldNames(@TypeOf(held))) |inner_name| {
-                const inner = @field(held, inner_name);
-                if (comptime @typeInfo(@TypeOf(inner)) == .optional) {
-                    try std.testing.expect(inner == null);
-                } else if (comptime @TypeOf(inner) == []const u8) {
-                    try std.testing.expectEqualStrings("", inner);
-                }
-            }
-            return;
-        }
-    }
-    return error.TestExpectedEqual;
-}
-
-/// `asn.type` is held at its `[]const u8` type too, so an answer that leaves it out
-/// reads it empty, and the corpus's `absentIn` asserts that instead.
-pub fn isHeldIn(object: []const u8, name: []const u8) bool {
-    return std.mem.eql(u8, object, "asn") and std.mem.eql(u8, name, "type");
-}
-
 /// One served answer: `call` is `lookup`, `lookupAsn` or `lookupDomain`, and
 /// `target` the address, AS number or domain it is asked about.
 pub const LookupCase = struct {
@@ -133,13 +72,37 @@ pub const LookupCase = struct {
     target: std.json.Value,
     status: u16,
     body: std.json.Value,
+    /// How many times the call is made, one client for them all.
+    repeat: ?u32 = null,
     expect: LookupExpect,
 };
 
 /// `objects` are present, as an object or a list, `empty` present and empty,
 /// `absent` null, and `absentIn` names the members absent inside an object
-/// that is itself present.
+/// that is itself present. A case whose answer is capped has `raises` instead
+/// of an answer, and its shape is `result`, read off the error's answer.
 pub const LookupExpect = struct {
+    present: std.json.ArrayHashMap(std.json.Value) = .{},
+    objects: []const []const u8 = &.{},
+    empty: []const []const u8 = &.{},
+    absent: []const []const u8 = &.{},
+    absentIn: std.json.ArrayHashMap([]const []const u8) = .{},
+    raises: ?Raises = null,
+    result: ?Shape = null,
+    httpRequests: ?usize = null,
+};
+
+/// What a call that raises must raise: the corpus's spelling of the kind, whether
+/// it is worth retrying, the status the API answered, and the message.
+pub const Raises = struct {
+    kind: []const u8,
+    retryable: bool,
+    status: u16,
+    message: []const u8,
+};
+
+/// What an answer must hold, in the terms of `LookupExpect`.
+pub const Shape = struct {
     present: std.json.ArrayHashMap(std.json.Value) = .{},
     objects: []const []const u8 = &.{},
     empty: []const []const u8 = &.{},
@@ -152,6 +115,9 @@ pub const BatchCase = struct {
     why: ?[]const u8 = null,
     input: []const []const u8,
     repeat: ?u32 = null,
+    /// An address to the body the stub serves as its entry, a full answer for
+    /// the rest.
+    serve: ?std.json.Value = null,
     expect: BatchExpect,
 };
 
@@ -163,6 +129,10 @@ pub const BatchExpect = struct {
     keyCount: ?usize = null,
     /// Address to the corpus's spelling of an error kind, as a JSON object.
     errorKinds: ?std.json.Value = null,
+    /// Address to what its entry's error raises, and to the members of the
+    /// answer that error carries.
+    errorRaises: ?std.json.ArrayHashMap(Raises) = null,
+    errorResults: ?std.json.ArrayHashMap(struct { present: std.json.ArrayHashMap(std.json.Value) }) = null,
 };
 
 pub const Bogons = struct {
@@ -544,13 +514,6 @@ pub fn expectAbsentIn(value: anytype, object: []const u8, names: []const []const
                     return error.TestExpectedEqual;
                 };
                 for (names) |name| {
-                    if (isHeldIn(object, name)) {
-                        expectReadsEmpty(inner, name) catch |err| {
-                            std.debug.print("{s}.{s} must be EMPTY (held)\n", .{ object, name });
-                            return err;
-                        };
-                        continue;
-                    }
                     std.testing.expectEqual(Member.absent, member(inner, name)) catch |err| {
                         std.debug.print("{s}.{s} must be ABSENT\n", .{ object, name });
                         return err;
@@ -561,19 +524,6 @@ pub fn expectAbsentIn(value: anytype, object: []const u8, names: []const []const
         }
     }
     std.debug.print("{s} is not an object the client models\n", .{object});
-    return error.TestExpectedEqual;
-}
-
-/// Fails unless the string member of `value` called `name` is empty.
-fn expectReadsEmpty(value: anytype, name: []const u8) !void {
-    const T = @TypeOf(value);
-    inline for (comptime std.meta.fieldNames(T)) |field_name| {
-        if (comptime @FieldType(T, field_name) == []const u8) {
-            if (std.mem.eql(u8, field_name, name)) {
-                return std.testing.expectEqualStrings("", @field(value, field_name));
-            }
-        }
-    }
     return error.TestExpectedEqual;
 }
 
