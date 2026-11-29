@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.0.0 - 2026-11-29
+
+### Breaking changes
+
+- Raise quota_exceeded on an answer with cap_reached, carrying the answer ([`8123fb9`](https://github.com/internetdata/sdk-zig/commit/8123fb9d0ad82c7b9f871b7c953188b09fe39554))
+- Read the eight flags, asn.type, company and abuse as null when left out ([`31c6004`](https://github.com/internetdata/sdk-zig/commit/31c6004920303de8a28e7958152eaa55cca2e54e))
+- Re-pin the spec to 2026.11.29, which drops trial_expired from every answer ([`df113ef`](https://github.com/internetdata/sdk-zig/commit/df113ef6fb39191f184120eeba7c7b8e556a835e))
+
 ## 2.20.0 - 2026-11-29
 
 ### Fixes
