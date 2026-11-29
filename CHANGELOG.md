@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 2.20.0 - 2026-11-29
+
+### Fixes
+
+- Read a lookup answer without company or abuse ([`6a0b75c`](https://github.com/internetdata/sdk-zig/commit/6a0b75cf0955576d78db9a19c408aeaa24fec4fe))
+- README: what a lookup without a key answers ([`d7d5bbe`](https://github.com/internetdata/sdk-zig/commit/d7d5bbed456a2b8833d0df097f177f9aa04d6d36))
+
 ## 2.19.0 - 2026-11-26
 
 ### Fixes
