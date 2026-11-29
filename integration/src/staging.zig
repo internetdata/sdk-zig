@@ -17,9 +17,6 @@ pub const upstream = "https://api-staging.internetdata.io";
 /// Where the client sends staging's OAuth requests: the apex of `upstream`.
 pub const apex = "https://staging.internetdata.io";
 
-/// The library's default, which the keyless lookups are asked on as well.
-pub const production = "https://api.internetdata.io";
-
 /// A VPN address on a hosting network, the one the README teaches.
 pub const probe = "146.70.116.130";
 
