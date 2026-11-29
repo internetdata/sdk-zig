@@ -24,7 +24,7 @@ Requires Zig **0.16.0**, **0.17.0** or **0.17.1**. Zig is pre-1.0 and its standa
 
 ## Usage
 
-**No API key needed to start.** Unlimited, the free plan, answers `is_bogon`, `is_tor`, `is_relay` and `is_anycast`, Tor's and relay's detail, `location`, `asn`, `company`, `abuse` and `hostname`, with no daily or monthly cap.
+**No API key needed to try it.** Without one a lookup answers the basics: `is_bogon`, `is_tor`, `is_relay` and `is_anycast`, Tor's and relay's detail, `location`, `asn` and `hostname`. A free key answers more: every field on its organization's first lookups each UTC day, then the basics. `company` and `abuse`, the address's company and its abuse contact, are a free key's full answers' or a paid plan's, and read empty without them.
 
 ```zig
 const std = @import("std");
@@ -39,7 +39,7 @@ pub fn main(init: std.process.Init) !void {
 
     std.debug.print("{s}\n", .{result.value.location.country}); // AT
     std.debug.print("{s}\n", .{result.value.asn.name});         // M247 Europe SRL
-    std.debug.print("{s}\n", .{result.value.company.name});     // who uses the address
+    std.debug.print("{s}\n", .{result.value.asn.domain});       // m247global.com
 }
 ```
 
@@ -61,7 +61,7 @@ Everything the client hands back is allocated with the allocator you gave `init`
 
 ### With an API key
 
-A paid plan answers every field: `is_vpn`, `is_hosting`, `is_cdn`, the four proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent` as well, the detail behind each flag (`bot` names whose bot is behind `is_bot`, what it does and whether its operator vouches for the address), the rest of `location`, `asn`, `company` and `abuse`, `whois`, `rwhois` and `hosted_domains`, and `user_agent`, when a lookup sends the user agent of the request you are deciding on (below). Its quotas differ only in how many lookups they include, and a free account tries every field. Create a key in the [console](https://app.internetdata.io), then pass it in:
+A paid plan answers every field: `is_vpn`, `is_hosting`, `is_cdn`, the four proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent` as well, the detail behind each flag (`bot` names whose bot is behind `is_bot`, what it does and whether its operator vouches for the address), the rest of `location` and `asn`, `company` and `abuse`, `whois`, `rwhois` and `hosted_domains`, and `user_agent`, when a lookup sends the user agent of the request you are deciding on (below). Its quotas differ only in how many lookups they include. A free key answers every field on its organization's first lookups each UTC day, then the basics. Create a key in the [console](https://app.internetdata.io), then pass it in:
 
 ```zig
 var client = try internetdata.Client.init(gpa, io, .{ .api_key = key });
@@ -73,13 +73,14 @@ defer result.deinit();
 std.debug.print("{}\n", .{result.value.is_vpn orelse false});    // true, on a paid plan
 std.debug.print("{s}\n", .{result.value.vpn.?.provider_name.?}); // Mullvad, on a paid plan
 std.debug.print("{s}\n", .{result.value.location.city.?});       // Vienna, on a paid plan
+std.debug.print("{s}\n", .{result.value.company.name});          // who uses the address, on a paid plan
 ```
 
 The blanks around a key, a file's trailing newline among them, are dropped, and a key of blanks alone is no key at all. A key holding any other control character is refused: every call that would send it fails with `BadRequest` before anything leaves the client.
 
 ### The visitor's user agent
 
-Pass the `User-Agent` header of the request you are deciding on, and with every field (a paid plan or the trial) the answer carries `user_agent`: the agent it names, what kind of client that is, and whether the address bears it out (`verified`, `spoofed`, `unverifiable` or `not_bot`):
+Pass the `User-Agent` header of the request you are deciding on, and with every field (a paid plan or a free key's full answers) the answer carries `user_agent`: the agent it names, what kind of client that is, and whether the address bears it out (`verified`, `spoofed`, `unverifiable` or `not_bot`):
 
 ```zig
 const result = try client.lookupWith("66.249.66.1", .{ .user_agent = request_user_agent });
@@ -139,7 +140,7 @@ std.debug.print("{s}\n", .{acct.value.plan.name});       // Data, the name to sh
 std.debug.print("{d}\n", .{acct.value.usage.requests});  // 580
 ```
 
-Usage counts against the anniversary of your subscription on a paid plan, not the calendar month and not the billing period, and against its trial on the free plan; it is the same number a lookup is gated on. `hard_limit` is `null` on an uncapped plan, which is not the same as zero.
+Usage counts against the anniversary of your subscription on a paid plan, not the calendar month and not the billing period, and against the UTC day on the free plan; it is the same number a lookup is gated on. `hard_limit` is `null` on an uncapped plan, which is not the same as zero.
 
 Both are yours to free, like everything else the client hands back. `myIpWith` and `myEntitlementWith` take this call's own retry budget and a `Diagnostics`.
 
@@ -192,7 +193,7 @@ var client = try internetdata.Client.init(gpa, io, .{
 var uncached = try internetdata.Client.init(gpa, io, .{ .cache = null });
 ```
 
-An answer with `trial_expired` or `cap_reached` true is cached for a minute at most, so a renewed trial or a raised cap reaches you within a minute.
+An answer with `trial_expired` or `cap_reached` true is cached for a minute at most, so a new day's full answers or a raised cap reach you within a minute.
 
 Nothing else is cached. What your organization may download depends on the key, so a listing held from one client is not an answer for another.
 
@@ -347,7 +348,7 @@ Retries and how many of them are per call as well as per client:
 const catalog = try client.database().list(.{ .retries = 4 });
 ```
 
-`RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are not the same thing. `RateLimited` carries `Retry-After`, and the library waits and retries it for you. `QuotaExceeded` doesn't, and the library never retries it. The API itself always sends `Retry-After` with a 429, so that one comes from something in between, such as a proxy; a paid key past its overage cap gets `cap_reached` instead. Nothing else in the 4xx range is retried at all: a misspelled database ID is a 404, and asking for it three times gets the same answer three times.
+`RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are not the same thing. `RateLimited` carries `Retry-After`, and the library waits and retries it for you. `QuotaExceeded` doesn't, and the library never retries it: it is a lookup without a key past its address's allowance for the day, whose message says where a free key answers, or something in between, such as a proxy; a paid key past its overage cap gets `cap_reached` instead. Nothing else in the 4xx range is retried at all: a misspelled database ID is a 404, and asking for it three times gets the same answer three times.
 
 ### Timeouts
 
@@ -419,15 +420,16 @@ Each redirect URI must be https on a public host name, or http on a loopback add
 
 ### Absent is not false
 
-Unlimited leaves out `is_vpn`, `is_hosting`, `is_cdn`, the four proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, the detail behind every flag but Tor's and relay's (`bot` among it), `whois`, `rwhois` and `hosted_domains`, and the rest of `location`, `asn`, `company` and `abuse`; a free-plan key's answer carries `trial_expired`, true once its trial is spent. A paid key's carries `cap_reached`, true once its organization's overage cap is reached, when the answer has Unlimited's fields and isn't billed. `user_agent` is there only when the lookup sent one, with every field. Every member the API doesn't always send is optional, because your key decides which of them it sends, bar the last eight flags: they stay plain `bool`s until the next major, and read `false` when the answer leaves them out, so `result.raw` is what shows whether it carried one. `null` means "not in your plan", not "checked, and no".
+The basics leave out `is_vpn`, `is_hosting`, `is_cdn`, the four proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, the detail behind every flag but Tor's and relay's (`bot` among it), `whois`, `rwhois` and `hosted_domains`, `company` and `abuse`, and the rest of `location` and `asn`; a free-plan key's answer carries `trial_expired`, true once its organization's lookups of the UTC day that answer every field are used up, when the answer has the basics. A paid key's carries `cap_reached`, true once its organization's overage cap is reached, when the answer has the basics and isn't billed. `user_agent` is there only when the lookup sent one, with every field. Every member the API doesn't always send is optional, because your key decides which of them it sends, bar the last eight flags, `asn.type`, `company` and `abuse`: they keep their types until the next major, and read `false` or empty when the answer leaves them out, so `result.raw` is what shows whether it carried one. `null` means "not in your plan", not "checked, and no".
 
 ```zig
 const vpn = result.value.is_vpn orelse false;    // when you only want the flag
-if (result.value.is_vpn == null) { ... }         // on Unlimited: not in your plan
+if (result.value.is_vpn == null) { ... }         // on the basics: not in your plan
 if (result.value.location.city == null) { ... }  // the same, inside an object every plan answers
-if (result.value.trial_expired == true) { ... }  // a free-plan key's trial is spent
+if (result.value.trial_expired == true) { ... }  // a free key's full answers are used up for the day
 if (result.value.cap_reached == true) { ... }    // a paid key is past its overage cap
-const ssh = result.value.is_ssh;                 // false on Unlimited, which leaves it out
+const ssh = result.value.is_ssh;                 // false on the basics, which leave it out
+const company = result.value.company.name;       // "" on the basics, which leave it out
 ```
 
 ## Other Libraries

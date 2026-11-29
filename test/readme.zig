@@ -25,7 +25,7 @@ fn examples(gpa: std.mem.Allocator, key: []const u8) !void {
     defer result.deinit();
     std.debug.print("{s}\n", .{result.value.location.country});
     std.debug.print("{s}\n", .{result.value.asn.name});
-    std.debug.print("{s}\n", .{result.value.company.name});
+    std.debug.print("{s}\n", .{result.value.asn.domain});
 
     var client = try internetdata.Client.init(gpa, threaded.io(), .{ .api_key = key });
     defer client.deinit();
@@ -35,6 +35,7 @@ fn examples(gpa: std.mem.Allocator, key: []const u8) !void {
     std.debug.print("{}\n", .{paid.value.is_vpn orelse false});
     std.debug.print("{s}\n", .{paid.value.vpn.?.provider_name.?});
     std.debug.print("{s}\n", .{paid.value.location.city.?});
+    std.debug.print("{s}\n", .{paid.value.company.name});
 
     const network = try client.lookupAsn(9009);
     defer network.deinit();
@@ -95,6 +96,8 @@ fn examples(gpa: std.mem.Allocator, key: []const u8) !void {
     _ = vpn;
     const ssh = result.value.is_ssh;
     _ = ssh;
+    const company = result.value.company.name;
+    _ = company;
     if (result.value.is_vpn == null or result.value.location.city == null or result.value.trial_expired == true or
         result.value.cap_reached == true)
     {
