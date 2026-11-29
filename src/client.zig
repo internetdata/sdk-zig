@@ -30,8 +30,8 @@ const batch_max: usize = 1000;
 pub const CacheOptions = struct {
     /// Maximum number of addresses held.
     max_entries: usize = 10_000,
-    /// How long an answer stays fresh. An answer marked `trial_expired` or
-    /// `cap_reached` stays a minute at most.
+    /// How long an answer stays fresh. An answer marked `cap_reached` stays a
+    /// minute at most, and each hit raises `error.QuotaExceeded` again.
     ttl: Io.Duration = .fromSeconds(60 * 60),
 };
 
@@ -40,8 +40,9 @@ pub const Options = struct {
     /// plan answers, `location`, `asn` and `hostname`, until the address's
     /// daily allowance is used up, and then `error.QuotaExceeded`. `company`
     /// and `abuse` are a free key's full answers' or a paid plan's, and read
-    /// empty without them. A free key answers every field on its
-    /// organization's first lookups each UTC day, then the basics. A batch
+    /// null without them. A free key answers every field on its
+    /// organization's first lookups each UTC day, then the basics, which raise
+    /// `error.QuotaExceeded` too, the answer in `Diagnostics.result`. A batch
     /// needs a key on a paid plan, and the database calls one carrying the
     /// `db.download` scope; a client built without one sends no `Authorization`
     /// header at all, rather than refusing to build. `oauth()` never sends one.
@@ -241,7 +242,17 @@ pub const Client = struct {
 
     /// `lookup`, with this call's own retry budget and timeout, and somewhere to
     /// put the detail behind a failure.
+    ///
+    /// An answer with `cap_reached` true, fresh or cached, is not returned: the
+    /// call fails with `error.QuotaExceeded`, status 200, and `diagnostics`
+    /// holds the answer, which has the basics, as `result.address`. It is never
+    /// retried, and no option turns it off. A bogon and a lookup without a key
+    /// never raise it.
     pub fn lookupWith(self: *Client, ip: []const u8, options: CallOptions) CallError!Lookup {
+        return refuseCapped(lookup_mod.Answer, try self.lookupServed(ip, options), options.diagnostics);
+    }
+
+    fn lookupServed(self: *Client, ip: []const u8, options: CallOptions) CallError!Lookup {
         var scratch: Diagnostics = .{};
         const diag = options.diagnostics orelse &scratch;
         diag.reset();
@@ -369,7 +380,9 @@ pub const Client = struct {
     }
 
     /// `lookupAsn`, with this call's own retry budget and timeout, and
-    /// somewhere to put the detail behind a failure.
+    /// somewhere to put the detail behind a failure. An answer with
+    /// `cap_reached` true raises `error.QuotaExceeded` as `lookupWith`'s does,
+    /// its answer in `diagnostics` as `result.asn`.
     pub fn lookupAsnWith(self: *Client, asn: u32, options: CallOptions) CallError!AsnLookup {
         var scratch: Diagnostics = .{};
         const diag = options.diagnostics orelse &scratch;
@@ -384,7 +397,8 @@ pub const Client = struct {
             .timeout = options.timeout orelse self.timeout,
             .diag = diag,
         };
-        return http.retrying(AsnLookup, self.io, options.retries orelse self.retries, diag, null, attempt, Attempt.run);
+        const served = try http.retrying(AsnLookup, self.io, options.retries orelse self.retries, diag, null, attempt, Attempt.run);
+        return refuseCapped(lookup_mod.AsnAnswer, served, options.diagnostics);
     }
 
     /// What every database says about one domain, as much as your plan shows.
@@ -399,7 +413,9 @@ pub const Client = struct {
     }
 
     /// `lookupDomain`, with this call's own retry budget and timeout, and
-    /// somewhere to put the detail behind a failure.
+    /// somewhere to put the detail behind a failure. An answer with
+    /// `cap_reached` true raises `error.QuotaExceeded` as `lookupWith`'s does,
+    /// its answer in `diagnostics` as `result.domain`.
     pub fn lookupDomainWith(self: *Client, domain: []const u8, options: CallOptions) CallError!DomainLookup {
         var scratch: Diagnostics = .{};
         const diag = options.diagnostics orelse &scratch;
@@ -418,7 +434,8 @@ pub const Client = struct {
             .timeout = options.timeout orelse self.timeout,
             .diag = diag,
         };
-        return http.retrying(DomainLookup, self.io, options.retries orelse self.retries, diag, null, attempt, Attempt.run);
+        const served = try http.retrying(DomainLookup, self.io, options.retries orelse self.retries, diag, null, attempt, Attempt.run);
+        return refuseCapped(lookup_mod.DomainAnswer, served, options.diagnostics);
     }
 
     /// Looks up the address this client is calling from. The caller owns the
@@ -437,7 +454,8 @@ pub const Client = struct {
     }
 
     /// `myIp`, with this call's own retry budget and timeout, and somewhere to
-    /// put the detail behind a failure.
+    /// put the detail behind a failure. An answer with `cap_reached` true
+    /// raises `error.QuotaExceeded` as `lookupWith`'s does.
     pub fn myIpWith(self: *Client, options: CallOptions) CallError!Lookup {
         var scratch: Diagnostics = .{};
         const diag = options.diagnostics orelse &scratch;
@@ -451,7 +469,8 @@ pub const Client = struct {
             .timeout = options.timeout orelse self.timeout,
             .diag = diag,
         };
-        return http.retrying(Lookup, self.io, options.retries orelse self.retries, diag, null, attempt, AddressAttempt.run);
+        const served = try http.retrying(Lookup, self.io, options.retries orelse self.retries, diag, null, attempt, AddressAttempt.run);
+        return refuseCapped(lookup_mod.Answer, served, options.diagnostics);
     }
 
     /// What this client's key is entitled to, and how much of it has been used.
@@ -508,6 +527,11 @@ pub const Client = struct {
     /// request of two or more fails with `Unauthorized`, and a free-plan
     /// key's request of two or more with `BadRequest` (HTTP 402). A request
     /// of one address is answered as its lookup would be.
+    ///
+    /// An entry answered with `cap_reached` true, fresh or cached, is that
+    /// entry's `error.QuotaExceeded`, status 200, never retried: its
+    /// `diagnostics.result.address` holds its answer, which has the basics, and
+    /// the batch returns with every other entry answered.
     pub fn lookupBatch(
         self: *Client,
         ips: []const []const u8,
@@ -638,7 +662,7 @@ pub const Client = struct {
                         defer self.gpa.free(cached);
                         var diag: Diagnostics = .{};
                         batch.entries.values()[index] = if (self.parse(cached, &diag)) |answer|
-                            .{ .ok = answer }
+                            try self.entryOf(answer)
                         else |err|
                             .{ .failed = .{ .err = err, .diagnostics = diag } };
                         continue;
@@ -724,7 +748,7 @@ pub const Client = struct {
                     error.OutOfMemory => return error.OutOfMemory,
                     else => return .{ .failed = .{ .err = err, .diagnostics = diag } },
                 };
-                return .{ .ok = answer };
+                return self.entryOf(answer);
             },
             .failed => |failure| return .{ .failed = .{ .err = failure.err, .diagnostics = failure.diagnostics } },
             .abandoned => return self.lookupEntry(address, agent, options),
@@ -746,6 +770,18 @@ pub const Client = struct {
         return .{ .ok = answer };
     }
 
+    /// The entry for a served answer: `ok`, or for one with `cap_reached` true the
+    /// `error.QuotaExceeded` that holds it, as a lookup raises it.
+    fn entryOf(self: *Client, answer: Lookup) Allocator.Error!Batch.Entry {
+        _ = self;
+        var diag: Diagnostics = .{};
+        const kept = refuseCapped(lookup_mod.Answer, answer, &diag) catch |err| switch (err) {
+            error.QuotaExceeded => return .{ .failed = .{ .err = err, .diagnostics = diag } },
+            error.OutOfMemory => return error.OutOfMemory,
+        };
+        return .{ .ok = kept };
+    }
+
     /// Ends the flight an entry leads, if it leads one.
     fn landEntry(self: *Client, work: *Work, index: usize, outcome: cache_mod.Cache.Outcome) void {
         const flight = work.flights[index] orelse return;
@@ -760,7 +796,16 @@ pub const Client = struct {
     fn answerFollowers(self: *Client, entries: []Batch.Entry, followers: []const Follower) Allocator.Error!void {
         for (followers) |follower| {
             entries[follower.index] = switch (entries[follower.leader]) {
-                .failed => |failure| .{ .failed = failure },
+                // Each entry owns what its diagnostics hold, so a capped leader's
+                // answer is read again from its body, and raised again.
+                .failed => |failure| if (failure.diagnostics.result) |held| blk: {
+                    var diag: Diagnostics = .{};
+                    const copy = self.parse(held.address.raw, &diag) catch |err| switch (err) {
+                        error.OutOfMemory => return error.OutOfMemory,
+                        else => break :blk .{ .failed = .{ .err = err, .diagnostics = diag } },
+                    };
+                    break :blk try self.entryOf(copy);
+                } else .{ .failed = failure },
                 .ok => |answer| if (answer.raw.len == 0)
                     .{ .ok = try lookup_mod.bogonLookup(self.gpa, answer.value.ip) }
                 else blk: {
@@ -852,7 +897,7 @@ pub const Client = struct {
                     },
                 };
                 self.landEntry(work, index, .{ .served = encoded });
-                return .{ .ok = answer };
+                return self.entryOf(answer);
             }
         }
         if (failures) |failed| {
@@ -901,7 +946,8 @@ pub const Batch = struct {
     };
 
     /// A failure carries its own diagnostics, so one bad address in a batch
-    /// still explains itself.
+    /// still explains itself, and a capped entry holds its answer in
+    /// `diagnostics.result`, freed with the batch.
     pub const Failure = struct {
         err: CallError,
         diagnostics: Diagnostics = .{},
@@ -914,7 +960,10 @@ pub const Batch = struct {
         for (self.entries.values()) |entry| {
             switch (entry) {
                 .ok => |answer| answer.deinit(),
-                .failed => {},
+                .failed => |failure| {
+                    var diagnostics = failure.diagnostics;
+                    diagnostics.deinit();
+                },
             }
         }
         self.entries.deinit(self.gpa);
@@ -1067,6 +1116,36 @@ fn runWorker(work: *Work) void {
         const to = @min(from + batch_max, work.pending.len);
         work.client.lookupChunk(work, work.pending[from..to]);
     }
+}
+
+/// `served`, or `error.QuotaExceeded` when it carries `cap_reached` true: the
+/// answer has the basics only, so it moves into `diag`, which a caller then
+/// owns, as `result`; without a `Diagnostics` it is freed. Status 200, never
+/// retried, which is why this runs after the retries. A bogon, a keyless answer
+/// and any other carry no such flag, and pass.
+fn refuseCapped(comptime T: type, served: lookup_mod.Served(T), diag: ?*Diagnostics) error{ QuotaExceeded, OutOfMemory }!lookup_mod.Served(T) {
+    if (!(served.value.cap_reached orelse false)) return served;
+    const sink = diag orelse {
+        served.deinit();
+        return error.QuotaExceeded;
+    };
+    // The box lives in the answer's own arena, so freeing the answer frees it.
+    // Not an `errdefer`: the raise below is an error return too.
+    const box = served.arena.allocator().create(lookup_mod.Served(T)) catch |err| {
+        served.deinit();
+        return err;
+    };
+    box.* = served;
+    sink.deinit();
+    sink.status = 200;
+    sink.setMessage(errors.capped_message);
+    sink.result = switch (T) {
+        lookup_mod.Answer => .{ .address = box },
+        lookup_mod.AsnAnswer => .{ .asn = box },
+        lookup_mod.DomainAnswer => .{ .domain = box },
+        else => @compileError("no capped result for " ++ @typeName(T)),
+    };
+    return error.QuotaExceeded;
 }
 
 /// The AS, domain and entitlement calls take no `user_agent`, as the spec gives

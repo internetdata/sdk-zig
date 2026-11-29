@@ -35,7 +35,7 @@ fn examples(gpa: std.mem.Allocator, key: []const u8) !void {
     std.debug.print("{}\n", .{paid.value.is_vpn orelse false});
     std.debug.print("{s}\n", .{paid.value.vpn.?.provider_name.?});
     std.debug.print("{s}\n", .{paid.value.location.city.?});
-    std.debug.print("{s}\n", .{paid.value.company.name});
+    std.debug.print("{s}\n", .{paid.value.company.?.name});
 
     const network = try client.lookupAsn(9009);
     defer network.deinit();
@@ -94,25 +94,34 @@ fn examples(gpa: std.mem.Allocator, key: []const u8) !void {
 
     const vpn = result.value.is_vpn orelse false;
     _ = vpn;
-    const ssh = result.value.is_ssh;
+    const ssh = result.value.is_ssh orelse false;
     _ = ssh;
-    const company = result.value.company.name;
-    _ = company;
-    if (result.value.is_vpn == null or result.value.location.city == null or result.value.trial_expired == true or
-        result.value.cap_reached == true)
+    if (result.value.is_vpn == null or result.value.location.city == null or result.value.asn.type == null or
+        result.value.company == null)
     {
         std.debug.print("not in this plan\n", .{});
     }
 
     var diagnosed: internetdata.Diagnostics = .{};
-    const answer = client.lookupWith("1.1.1.1", .{ .diagnostics = &diagnosed }) catch |err| {
-        std.debug.print("{s} retryable={} status={?} {s}\n", .{
-            internetdata.kindName(err),
-            internetdata.isRetryable(err),
-            diagnosed.status,
-            diagnosed.message(),
-        });
-        return err;
+    defer diagnosed.deinit();
+    const answer = client.lookupWith("1.1.1.1", .{ .diagnostics = &diagnosed }) catch |err| switch (err) {
+        error.QuotaExceeded => {
+            // A lookup's allowance is used up: with a capped answer (status 200) the basics are in
+            // `result`, and with a 429 (a keyless day spent) there is none.
+            if (diagnosed.result) |capped| {
+                std.debug.print("{s}: {s}\n", .{ capped.address.value.ip, capped.address.value.location.country });
+            }
+            return;
+        },
+        else => {
+            std.debug.print("{s} retryable={} status={?} {s}\n", .{
+                internetdata.kindName(err),
+                internetdata.isRetryable(err),
+                diagnosed.status,
+                diagnosed.message(),
+            });
+            return err;
+        },
     };
     defer answer.deinit();
 
@@ -168,9 +177,30 @@ fn examples(gpa: std.mem.Allocator, key: []const u8) !void {
     const quick = try bounded.lookupWith("1.1.1.1", .{ .timeout = .fromMilliseconds(500) });
     defer quick.deinit();
 
+    try catchCapped(&client);
     try signIn(gpa, &threaded);
     try signInByCode(gpa, &threaded, "code");
     try registerClient(gpa, &threaded);
+}
+
+/// The README's catch of a capped lookup, as written there.
+fn catchCapped(client: *internetdata.Client) !void {
+    var diagnostics: internetdata.Diagnostics = .{};
+    defer diagnostics.deinit();
+
+    const result = client.lookupWith("146.70.116.130", .{ .diagnostics = &diagnostics }) catch |err| switch (err) {
+        error.QuotaExceeded => {
+            // This organization's lookups with every field are used up. With a capped
+            // answer (status 200) the basics are in `result`; a 429 (a keyless day
+            // spent) carries none.
+            if (diagnostics.result) |capped| {
+                std.debug.print("{s}: {s}\n", .{ capped.address.value.ip, capped.address.value.location.country });
+            }
+            return;
+        },
+        else => return err,
+    };
+    defer result.deinit();
 }
 
 fn signIn(gpa: std.mem.Allocator, threaded: *std.Io.Threaded) !void {

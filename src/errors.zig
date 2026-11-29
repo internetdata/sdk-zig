@@ -1,12 +1,15 @@
 const std = @import("std");
 
+const lookup = @import("lookup.zig");
+
 /// Why a request failed.
 ///
-/// `RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are NOT the
-/// same thing. A rate limit is the API protecting itself, carries `Retry-After`,
-/// and retrying works. A spent quota carries no such header, and retrying will
-/// not help until the window rolls over or the limit is raised. The header is
-/// the only thing that distinguishes them.
+/// `QuotaExceeded` is two things, neither retried. A 429 is a spent allowance of
+/// the key's own, told from `RateLimited` (the API protecting itself, carrying
+/// `Retry-After`, and retrying works) by that header alone. A lookup answered
+/// with `cap_reached` true is the other, status 200: the organization's lookups
+/// with every field are used up and the answer has the basics, which
+/// `Diagnostics.result` holds.
 pub const Error = error{
     BadRequest,
     Unauthorized,
@@ -98,12 +101,18 @@ pub fn classify(status: u16, retry_after_present: bool) Error {
     return error.ServerError;
 }
 
+/// What `error.QuotaExceeded` says of an answer whose `cap_reached` is true.
+pub const capped_message = "this organization's lookups with every field are used up; this answer has the basics";
+
 /// What the API said, alongside the error value itself.
 ///
 /// A Zig error carries no payload, so a call that wants the status, the wait, or
 /// the API's own explanation passes one of these in through its options and
-/// reads it after the call fails. It holds its message inline, so there is
-/// nothing to free and it can be kept on the stack.
+/// reads it after the call fails. It holds its message inline, so a failure
+/// costs nothing to keep on the stack. One thing it can own: the `result` of a
+/// capped lookup, which `deinit` frees. A call, or `reset`, lets go of the one a
+/// previous call left, so one `Diagnostics` reused across calls holds the last
+/// answer only.
 pub const Diagnostics = struct {
     status: ?u16 = null,
     /// How long the server asked us to wait. Null when it did not ask, which on
@@ -115,6 +124,20 @@ pub const Diagnostics = struct {
     error_code_len: ?usize = null,
     error_description_buf: [max_message_len]u8 = undefined,
     error_description_len: ?usize = null,
+    /// The answer behind a capped lookup's `error.QuotaExceeded`, which has the
+    /// basics: the status is 200 and the message `capped_message`. Null after any
+    /// other outcome. Owned here: read it before the next call, or `deinit`.
+    result: ?Result = null,
+
+    /// The answer a capped lookup raised `error.QuotaExceeded` with, typed as the
+    /// call's own answer: `lookup` and `myIp` (and a batch entry) give an
+    /// `address`, `lookupAsn` an `asn` and `lookupDomain` a `domain`. It has the
+    /// basics, and `cap_reached` true.
+    pub const Result = union(enum) {
+        address: *lookup.Lookup,
+        asn: *lookup.AsnLookup,
+        domain: *lookup.DomainLookup,
+    };
 
     /// Long enough for every message the API sends, and short enough that a
     /// batch of a hundred thousand addresses can afford one per entry. A longer
@@ -143,7 +166,17 @@ pub const Diagnostics = struct {
         return d.error_description_buf[0..len];
     }
 
+    /// Frees the `result` a capped lookup left, if it did.
+    pub fn deinit(d: *Diagnostics) void {
+        const held = d.result orelse return;
+        d.result = null;
+        switch (held) {
+            inline else => |answer| answer.deinit(),
+        }
+    }
+
     pub fn reset(d: *Diagnostics) void {
+        d.deinit();
         d.status = null;
         d.retry_after_s = null;
         d.message_len = 0;

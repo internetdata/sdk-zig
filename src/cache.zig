@@ -216,13 +216,13 @@ pub const Cache = struct {
         self.store(io, key, body);
     }
 
-    /// The longest an answer past a free key's full answers or past a reached cap is held.
+    /// The longest an answer past a reached cap is held.
     pub const reduced_ttl: Io.Duration = .fromSeconds(60);
 
     /// How long `body` stays: the time to live, or at most a minute for an answer
-    /// marked `trial_expired` or `cap_reached`, which an upgrade, a raised cap or a
-    /// paid plan's new window ends. Still cached, so a busy process past its full
-    /// answers does not send every repeat of an address to the API.
+    /// marked `cap_reached`, which a new UTC day, an upgrade or a raised cap ends.
+    /// Still cached, so a busy process past its full answers does not send every
+    /// repeat of an address to the API, each hit raising `error.QuotaExceeded` again.
     fn lifeOf(self: *const Cache, body: []const u8) Io.Duration {
         if (!isReduced(self.gpa, body)) return self.ttl;
         return if (self.ttl.nanoseconds < reduced_ttl.nanoseconds) self.ttl else reduced_ttl;
@@ -276,17 +276,17 @@ pub const Cache = struct {
     }
 };
 
-/// Whether a served body is a free key's basics or a reached cap's answer. Only an
-/// answer already read reaches the cache, so one this cannot read is held as
-/// any other, for the time to live.
+/// Whether a served body is a reached cap's answer. Only an answer already read
+/// reaches the cache, so one this cannot read is held as any other, for the time
+/// to live.
 fn isReduced(gpa: Allocator, body: []const u8) bool {
-    const Flags = struct { trial_expired: ?bool = null, cap_reached: ?bool = null };
+    const Flags = struct { cap_reached: ?bool = null };
     const parsed = std.json.parseFromSlice(Flags, gpa, body, .{ .ignore_unknown_fields = true }) catch return false;
     defer parsed.deinit();
-    return (parsed.value.trial_expired orelse false) or (parsed.value.cap_reached orelse false);
+    return parsed.value.cap_reached orelse false;
 }
 
-test "a free key's basics or a reached cap's answer stays a minute at most" {
+test "a reached cap's answer stays a minute at most" {
     const gpa = std.testing.allocator;
     var threaded: Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
@@ -295,10 +295,9 @@ test "a free key's basics or a reached cap's answer stays a minute at most" {
     const Case = struct { body: []const u8, ttl_s: i64, want_s: i64 };
     const cases = [_]Case{
         .{ .body = "{\"ip\":\"45.83.91.1\"}", .ttl_s = 3600, .want_s = 3600 },
-        .{ .body = "{\"ip\":\"45.83.91.2\",\"trial_expired\":false,\"cap_reached\":false}", .ttl_s = 3600, .want_s = 3600 },
-        .{ .body = "{\"ip\":\"45.83.91.3\",\"trial_expired\":true}", .ttl_s = 3600, .want_s = 60 },
+        .{ .body = "{\"ip\":\"45.83.91.2\",\"cap_reached\":false}", .ttl_s = 3600, .want_s = 3600 },
+        .{ .body = "{\"ip\":\"45.83.91.3\",\"trial_expired\":true}", .ttl_s = 3600, .want_s = 3600 },
         .{ .body = "{\"ip\":\"45.83.91.4\",\"cap_reached\":true}", .ttl_s = 3600, .want_s = 60 },
-        .{ .body = "{\"ip\":\"45.83.91.3\",\"trial_expired\":true}", .ttl_s = 5, .want_s = 5 },
         .{ .body = "{\"ip\":\"45.83.91.4\",\"cap_reached\":true}", .ttl_s = 5, .want_s = 5 },
         .{ .body = "{\"ip\":\"45.83.91.1\"}", .ttl_s = 5, .want_s = 5 },
     };

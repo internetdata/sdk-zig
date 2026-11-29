@@ -133,13 +133,16 @@ test "a bogon is answered locally in the widest shape" {
 }
 
 // Every case is a plan's served answer: what the plan leaves out must come back
-// null, never false or 0, and that includes the paid members inside an object
-// every plan answers.
+// null, never false, "" or 0, and that includes the paid members inside an object
+// every plan answers and the eight flags, `asn.type`, `company` and `abuse`. A
+// capped answer raises `quota_exceeded` instead, and its shape is read off the
+// answer the error carries.
 test "every plan shape keeps absent apart from false, in all three lookups" {
     const gpa = std.testing.allocator;
     const data = try corpus.load(gpa);
     defer data.deinit();
 
+    var raised: usize = 0;
     for (data.value.lookup) |case| {
         errdefer std.debug.print("{s}\n", .{case.name});
         const harness = try Harness.start(gpa);
@@ -155,104 +158,136 @@ test "every plan shape keeps absent apart from false, in all three lookups" {
             .body = try corpus.json(harness.stub.arena.allocator(), case.body),
         });
 
+        // Default retries: a capped answer must not be asked again, and the
+        // request count below is what shows none was.
         var client = try harness.client(.{});
         defer client.deinit();
-        if (std.mem.eql(u8, case.call, "lookupAsn")) {
-            const result = try client.lookupAsn(@intCast(case.target.integer));
-            defer result.deinit();
-            try expectLookupCase(gpa, result.value, case);
-        } else if (std.mem.eql(u8, case.call, "lookupDomain")) {
-            const result = try client.lookupDomain(case.target.string);
-            defer result.deinit();
-            try expectLookupCase(gpa, result.value, case);
-        } else {
-            const result = try client.lookup(case.target.string);
-            defer result.deinit();
-            try expectLookupCase(gpa, result.value, case);
+        for (0..case.repeat orelse 1) |_| {
+            var diagnostics: internetdata.Diagnostics = .{};
+            defer diagnostics.deinit();
+            const options: internetdata.CallOptions = .{ .diagnostics = &diagnostics };
+            if (std.mem.eql(u8, case.call, "lookupAsn")) {
+                try expectOutcome(gpa, case, client.lookupAsnWith(@intCast(case.target.integer), options), &diagnostics, .asn);
+            } else if (std.mem.eql(u8, case.call, "lookupDomain")) {
+                try expectOutcome(gpa, case, client.lookupDomainWith(case.target.string, options), &diagnostics, .domain);
+            } else {
+                try expectOutcome(gpa, case, client.lookupWith(case.target.string, options), &diagnostics, .address);
+            }
+            if (case.expect.raises != null) raised += 1;
         }
-        try std.testing.expect(harness.stub.calledOnly(path));
+        if (case.expect.httpRequests) |count| {
+            try std.testing.expectEqual(count, harness.stub.callCount());
+        } else {
+            try std.testing.expect(harness.stub.calledOnly(path));
+        }
+    }
+    // A corpus whose capped cases vanished would pass this test vacuously.
+    try std.testing.expect(raised >= 5);
+}
+
+const Call = std.meta.Tag(internetdata.Diagnostics.Result);
+
+/// A case that `raises` must fail with exactly that, carrying the answer its
+/// `result` describes; any other must answer as its shape says.
+fn expectOutcome(
+    gpa: std.mem.Allocator,
+    case: corpus.LookupCase,
+    outcome: anytype,
+    diagnostics: *internetdata.Diagnostics,
+    call: Call,
+) !void {
+    const want = case.expect.raises orelse {
+        const result = outcome catch |err| {
+            std.debug.print("{s}: raised {s}\n", .{ case.name, internetdata.kindName(err) });
+            return err;
+        };
+        defer result.deinit();
+        return expectShape(gpa, result.value, shapeOf(case.expect), case.body, case.name);
+    };
+    if (outcome) |result| {
+        result.deinit();
+        std.debug.print("{s}: must raise {s}\n", .{ case.name, want.kind });
+        return error.TestExpectedError;
+    } else |err| {
+        try expectRaised(want, err, diagnostics.*, case.name);
+    }
+    const held = diagnostics.result orelse {
+        std.debug.print("{s}: the error carries no answer\n", .{case.name});
+        return error.TestExpectedEqual;
+    };
+    try std.testing.expectEqual(call, std.meta.activeTag(held));
+    const shape = case.expect.result orelse {
+        std.debug.print("{s}: the corpus gives a raise no result\n", .{case.name});
+        return error.TestExpectedEqual;
+    };
+    switch (held) {
+        inline else => |answer| try expectShape(gpa, answer.value, shape, case.body, case.name),
     }
 }
 
-fn expectLookupCase(gpa: std.mem.Allocator, value: anytype, case: corpus.LookupCase) !void {
-    for (case.expect.present.map.keys(), case.expect.present.map.values()) |name, want| {
-        corpus.expectPresent(value, name, want) catch |err| {
-            std.debug.print("{s}: {s} must be present and {f}\n", .{ case.name, name, std.json.fmt(want, .{}) });
+fn shapeOf(expect: corpus.LookupExpect) corpus.Shape {
+    return .{
+        .present = expect.present,
+        .objects = expect.objects,
+        .empty = expect.empty,
+        .absent = expect.absent,
+        .absentIn = expect.absentIn,
+    };
+}
+
+/// What `raises` says of the error and the diagnostics behind it.
+fn expectRaised(want: corpus.Raises, err: internetdata.CallError, diagnostics: internetdata.Diagnostics, name: []const u8) !void {
+    errdefer std.debug.print("{s}: raised {s}, status {?d}, \"{s}\"\n", .{ name, internetdata.kindName(err), diagnostics.status, diagnostics.message() });
+    try std.testing.expectEqualStrings(want.kind, internetdata.kindName(err));
+    try std.testing.expectEqual(want.retryable, internetdata.isRetryable(err));
+    try std.testing.expectEqual(want.status, diagnostics.status.?);
+    try std.testing.expectEqualStrings(want.message, diagnostics.message());
+}
+
+fn expectShape(gpa: std.mem.Allocator, value: anytype, shape: corpus.Shape, body: std.json.Value, name: []const u8) !void {
+    for (shape.present.map.keys(), shape.present.map.values()) |member, want| {
+        corpus.expectPresent(value, member, want) catch |err| {
+            std.debug.print("{s}: {s} must be present and {f}\n", .{ name, member, std.json.fmt(want, .{}) });
             return err;
         };
     }
-    for (case.expect.objects) |name| {
-        switch (corpus.member(value, name)) {
+    for (shape.objects) |member| {
+        switch (corpus.member(value, member)) {
             .empty_object, .populated_object, .empty_list, .populated_list => {},
             else => {
-                std.debug.print("{s}: {s} must be present as an object\n", .{ case.name, name });
+                std.debug.print("{s}: {s} must be present as an object\n", .{ name, member });
                 return error.TestExpectedEqual;
             },
         }
     }
-    for (case.expect.empty) |name| {
-        switch (corpus.member(value, name)) {
+    for (shape.empty) |member| {
+        switch (corpus.member(value, member)) {
             .empty_object, .empty_list => {},
             else => {
-                std.debug.print("{s}: {s} must be present and EMPTY\n", .{ case.name, name });
+                std.debug.print("{s}: {s} must be present and EMPTY\n", .{ name, member });
                 return error.TestExpectedEqual;
             },
         }
     }
-    for (case.expect.absent) |name| {
-        if (corpus.isHeldObject(name)) {
-            corpus.expectReadsEmptyObject(value, name) catch |err| {
-                std.debug.print("{s}: {s} must read EMPTY (held)\n", .{ case.name, name });
-                return err;
-            };
-            continue;
-        }
-        const want: corpus.Member = if (corpus.isHeld(name)) .{ .flag = false } else .absent;
-        std.testing.expectEqual(want, corpus.member(value, name)) catch |err| {
-            std.debug.print("{s}: {s} must be {s}\n", .{ case.name, name, if (corpus.isHeld(name)) "FALSE (held)" else "ABSENT" });
+    // Absent is null, with no member held back: not false, not "", not an empty object.
+    for (shape.absent) |member| {
+        std.testing.expectEqual(corpus.Member.absent, corpus.member(value, member)) catch |err| {
+            std.debug.print("{s}: {s} must be ABSENT\n", .{ name, member });
             return err;
         };
     }
-    for (case.expect.absentIn.map.keys(), case.expect.absentIn.map.values()) |object, names| {
-        try corpus.expectAbsentIn(value, object, names);
+    for (shape.absentIn.map.keys(), shape.absentIn.map.values()) |object, members| {
+        try corpus.expectAbsentIn(value, object, members);
     }
     // Encoded again, the answer is the body it was served, so no member the
-    // body holds was dropped, renamed or read as another type, at any depth.
+    // body holds was dropped, renamed or read as another type, at any depth, and
+    // none the body left out was made up.
     const encoded = try std.json.Stringify.valueAlloc(gpa, value, .{ .emit_null_optional_fields = false });
     defer gpa.free(encoded);
     var decoded = try std.json.parseFromSlice(std.json.Value, gpa, encoded, .{});
     defer decoded.deinit();
-    // A held flag the body left out was read as false, and encodes as false.
-    for (corpus.held_flags) |name| {
-        if (case.body.object.contains(name)) continue;
-        if (decoded.value.object.get(name)) |read| {
-            try std.testing.expectEqual(false, read.bool);
-            _ = decoded.value.object.orderedRemove(name);
-        }
-    }
-    // A held company or abuse the body left out was read as an empty object, and
-    // encodes as one: required members "" and the rest left out.
-    for (corpus.held_objects) |name| {
-        if (case.body.object.contains(name)) continue;
-        if (decoded.value.object.get(name)) |read| {
-            try std.testing.expectEqual(std.json.Value.object, std.meta.activeTag(read));
-            for (read.object.values()) |inner| try std.testing.expectEqualStrings("", inner.string);
-            _ = decoded.value.object.orderedRemove(name);
-        }
-    }
-    // A held asn.type the body left out was read empty, and encodes as "".
-    if (case.body.object.get("asn")) |served| {
-        if (served == .object and !served.object.contains("type")) {
-            if (decoded.value.object.getPtr("asn")) |read| {
-                if (read.object.get("type")) |held| {
-                    try std.testing.expectEqualStrings("", held.string);
-                    _ = read.object.orderedRemove("type");
-                }
-            }
-        }
-    }
-    if (!corpus.sameJson(case.body, decoded.value)) {
-        std.debug.print("{s}: decoded as {s}\n", .{ case.name, encoded });
+    if (!corpus.sameJson(body, decoded.value)) {
+        std.debug.print("{s}: decoded as {s}\n", .{ name, encoded });
         return error.TestExpectedEqual;
     }
 }
@@ -429,6 +464,69 @@ test "an entry error is classified by its status" {
         try std.testing.expectEqualStrings(entry.value_ptr.string, internetdata.kindName(failure.err));
     }
     try std.testing.expectEqual(case.expect.httpRequests.?, harness.stub.callCount());
+}
+
+// A capped entry is that entry's `quota_exceeded`, carrying its answer, and the
+// batch still returns with every other entry answered; a second batch within the
+// minute is served from the cache and raises again.
+test "a capped batch entry raises with its answer, fresh and from the cache" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+
+    var checked: usize = 0;
+    for ([_][]const u8{ "a-capped-entry-raises-and-the-batch-returns", "a-capped-entry-cache-hit-raises-again" }) |name| {
+        const case = data.value.batchCase(name);
+        errdefer std.debug.print("{s}\n", .{name});
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        const serve = case.serve.?.object;
+        for (case.input) |ip| {
+            if (serve.get(ip)) |entry| {
+                try harness.stub.route(try harness.stub.printed("/{s}", .{ip}), .ok(try corpus.json(harness.stub.arena.allocator(), entry)));
+            } else {
+                try harness.stub.routeLookup(ip);
+            }
+        }
+
+        // Default retries: a capped entry must not be asked again.
+        var client = try harness.client(.{});
+        defer client.deinit();
+        for (0..case.repeat orelse 1) |_| {
+            var batch = try client.lookupBatch(case.input, .{});
+            defer batch.deinit();
+
+            for (case.expect.keys, batch.keys()) |want, got| {
+                try std.testing.expectEqualStrings(want, got);
+            }
+            for (case.expect.errorKeys) |ip| {
+                const failure = batch.get(ip).?.failed;
+                try std.testing.expectEqualStrings(case.expect.errorKinds.?.object.get(ip).?.string, internetdata.kindName(failure.err));
+                try expectRaised(case.expect.errorRaises.?.map.get(ip).?, failure.err, failure.diagnostics, name);
+                const held = failure.diagnostics.result orelse {
+                    std.debug.print("{s}: {s} carries no answer\n", .{ name, ip });
+                    return error.TestExpectedEqual;
+                };
+                try std.testing.expectEqual(Call.address, std.meta.activeTag(held));
+                const want = case.expect.errorResults.?.map.get(ip).?;
+                for (want.present.map.keys(), want.present.map.values()) |member, expected| {
+                    try corpus.expectPresent(held.address.value, member, expected);
+                }
+                checked += 1;
+            }
+            // Every entry that is not capped is answered.
+            for (batch.keys(), batch.values()) |ip, entry| {
+                if (serve.contains(ip)) continue;
+                try std.testing.expectEqualStrings(ip, entry.ok.value.ip);
+            }
+        }
+        std.testing.expectEqual(case.expect.httpRequests.?, harness.stub.callCount()) catch |err| {
+            std.debug.print("{s}: requests\n", .{name});
+            return err;
+        };
+    }
+    // A corpus whose capped cases vanished would pass this test vacuously.
+    try std.testing.expectEqual(3, checked);
 }
 
 test "two clients never share a cached answer" {
