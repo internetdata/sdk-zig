@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.1.0 - 2026-12-03
+
+### Features
+
+- Add reverse_ip, reverse_asn, reverse_ns, reverse_mx and a domain's company; deprecate hosted_domains and cohosted_domains ([`d141738`](https://github.com/internetdata/sdk-zig/commit/d14173862f3e237f8753390f9cd446c935b156f3))
+
 ## 3.0.0 - 2026-11-29
 
 ### Breaking changes
