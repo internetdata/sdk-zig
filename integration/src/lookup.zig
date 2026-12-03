@@ -322,11 +322,11 @@ fn lookupKeyed(client: *internetdata.Client, address: []const u8, diagnostics: *
 /// null, the eight flags, `asn.type` and the two objects too.
 fn expectKeylessLookup(answer: internetdata.Answer, raw: []const u8) !void {
     inline for (.{
-        "is_vpn",          "is_resproxy",   "is_dcproxy", "is_mobproxy",  "is_pubproxy",  "is_hosting", "is_cdn",  "vpn",
-        "resproxy",        "dcproxy",       "mobproxy",   "pubproxy",     "hosting",      "cdn",        "carrier", "satellite",
-        "ssh",             "smtp",          "web",        "dns_resolver", "bittorrent",   "whois",      "rwhois",  "hosted_domains",
-        "cap_reached",     "bot",           "is_bot",     "is_carrier",   "is_satellite", "is_ssh",     "is_smtp", "is_web",
-        "is_dns_resolver", "is_bittorrent", "company",    "abuse",
+        "is_vpn",         "is_resproxy",     "is_dcproxy",    "is_mobproxy",  "is_pubproxy", "is_hosting",   "is_cdn",  "vpn",
+        "resproxy",       "dcproxy",         "mobproxy",      "pubproxy",     "hosting",     "cdn",          "carrier", "satellite",
+        "ssh",            "smtp",            "web",           "dns_resolver", "bittorrent",  "whois",        "rwhois",  "reverse_ip",
+        "hosted_domains", "cap_reached",     "bot",           "is_bot",       "is_carrier",  "is_satellite", "is_ssh",  "is_smtp",
+        "is_web",         "is_dns_resolver", "is_bittorrent", "company",      "abuse",
     }) |name| {
         try expectAbsent(name, @field(answer, name));
     }

@@ -130,6 +130,9 @@ test "a bogon is answered locally in the widest shape" {
         }
     }
     try std.testing.expectEqual(0, harness.stub.callCount());
+    // The widest shape carries the reverse lookup empty, as its deprecated twin.
+    try std.testing.expectEqual(0, result.value.reverse_ip.?.total);
+    try std.testing.expectEqual(0, result.value.reverse_ip.?.domains.?.len);
 }
 
 // Every case is a plan's served answer: what the plan leaves out must come back

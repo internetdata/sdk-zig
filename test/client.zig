@@ -1640,7 +1640,8 @@ const lookup_ok =
     \\"asn":{"asn":5,"name":"n","domain":"d","type":"t","prefix":"p","country":"NL","rpki_status":"valid"},
     \\"company":{"name":"c","domain":"d"},
     \\"hostname":"h","abuse":{"email":"a"},
-    \\"whois":{"id":"","name":"","org":"","country":"","status":"","source":"","domain":"","abuse_email":"","asn":13335}}
+    \\"whois":{"id":"","name":"","org":"","country":"","status":"","source":"","domain":"","abuse_email":"","asn":13335},
+    \\"reverse_ip":{"total":8,"domains":["a.example"]},"hosted_domains":{"total":18,"domains":["h.example"]}}
 ;
 test "the AS, domain and entitlement calls refuse a user agent and send nothing" {
     const gpa = std.testing.allocator;
@@ -1682,7 +1683,8 @@ test "an empty user agent on the AS, domain and entitlement calls is none" {
 const asn_ok =
     \\{"asn":9009,"name":"n","country":"RO","registry":"ripe","allocated":"2005-06-06","domain":"d","num_ips":3,
     \\"whois":{"handle":"M247"},"prefixes":[{"prefix":"p","peer_count":1,"rpki_status":"valid","first_seen":"2026-10-02",
-    \\"country":"VN","size":1024,"other_origins":[1]}]}
+    \\"country":"VN","size":1024,"other_origins":[1]}],
+    \\"reverse_asn":{"total":9,"domains":["b.example"]},"hosted_domains":{"total":19,"domains":["g.example"]}}
 ;
 const domain_ok =
     \\{"domain":"example.com","is_registered":true,"has_a":true,"has_aaaa":false,"has_mx":true,"has_ns":true,
@@ -1690,7 +1692,10 @@ const domain_ok =
     \\"mx":[{"priority":10,"host":"m","last_seen":"2026-11-08"}],"ns":[],"cname":[]},
     \\"hosting":[{"ip":"192.0.2.10","asn":{"asn":64496,"name":"EXAMPLE-AS","domain":"example.net","type":"hosting",
     \\"prefix":"192.0.2.0/24","country":"US","rpki_status":"valid"}}],
+    \\"reverse_ip":{"ip":"192.0.2.10","total":4,"domains":["rip.example"]},
     \\"cohosted_domains":{"ip":"192.0.2.10","total":3,"domains":["example.net"]},
+    \\"reverse_ns":{"total":5,"domains":["rns.example"]},"reverse_mx":{"total":6,"domains":["rmx.example"]},
+    \\"company":{"name":"Co","domain":"co.example","type":"business","country":"US"},
     \\"ip_ranges":{"domain":"example.com","redirects_to":"","total":1,"ipv4":256,
     \\"ranges":[{"range":"192.0.2.0/24","name":"N","country":"US"}]},
     \\"web":{"url":"https://example.com/","title":"Example Domain","description":"","last_seen":"2026-11-18",
@@ -1736,6 +1741,13 @@ const wrong_answers = [_]Case{
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"abuse\":{\"email\":\"a\"},", .to = "\"abuse\":null," },
     .{ .path = "/myip", .body = lookup_ok, .from = "\"abuse\":{\"email\":\"a\"},", .to = "\"abuse\":{}," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"abuse\":{\"email\":\"a\"},", .to = "\"abuse\":[]," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"total\":8", .to = "\"total\":\"8\"" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"reverse_ip\":{\"total\":8,", .to = "\"reverse_ip\":{" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "[\"a.example\"]", .to = "[1]" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"reverse_ip\":{\"total\":8,\"domains\":[\"a.example\"]}", .to = "\"reverse_ip\":\"a\"" },
+    .{ .path = "/asn/9009", .body = asn_ok, .from = "\"total\":9", .to = "\"total\":\"9\"" },
+    .{ .path = "/asn/9009", .body = asn_ok, .from = "\"reverse_asn\":{\"total\":9,", .to = "\"reverse_asn\":{" },
+    .{ .path = "/asn/9009", .body = asn_ok, .from = "[\"b.example\"]", .to = "[null]" },
     .{ .path = "/asn/9009", .body = asn_ok, .from = "\"num_ips\":3", .to = "\"num_ips\":\"3\"" },
     .{ .path = "/asn/9009", .body = asn_ok, .from = "\"num_ips\":3", .to = "\"num_ips\":3,\"cap_reached\":1" },
     .{ .path = "/asn/9009", .body = asn_ok, .from = "\"peer_count\":1", .to = "\"peer_count\":\"1\"" },
@@ -1756,6 +1768,18 @@ const wrong_answers = [_]Case{
     .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"last_seen\":\"2026-11-18\",", .to = "" },
     .{ .path = "/domain/example.com", .body = domain_ok, .from = "[\"www.iana.org\"]", .to = "\"www.iana.org\"" },
     .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"total\":2", .to = "\"total\":null" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"total\":4", .to = "\"total\":\"4\"" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"reverse_ip\":{\"ip\":\"192.0.2.10\",", .to = "\"reverse_ip\":{" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "[\"rip.example\"]", .to = "[null]" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"total\":5", .to = "\"total\":\"5\"" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = ",\"domains\":[\"rns.example\"]", .to = "" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"reverse_ns\":{", .to = "\"reverse_ns\":[{" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"total\":6", .to = "\"total\":null" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"reverse_mx\":{\"total\":6,", .to = "\"reverse_mx\":{" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "[\"rmx.example\"]", .to = "[1]" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = ",\"country\":\"US\"},", .to = "}," },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"name\":\"Co\"", .to = "\"name\":1" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"company\":{\"name\":\"Co\",\"domain\":\"co.example\",\"type\":\"business\",\"country\":\"US\"}", .to = "\"company\":[]" },
     .{ .path = "/domain/example.com", .body = domain_ok, .from = ",\"domains\":[\"docs.example\"]", .to = "" },
     // A seen day is `format: date`: RFC 3339's full-date, on a day that exists.
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"confidence\":\"high\",\"last_seen\":\"2026-10-20\"", .to = "\"confidence\":\"high\",\"last_seen\":\"2026-10-5\"" },
@@ -1866,6 +1890,47 @@ test "a paid domain answer reads its hosting, co-hosted domains, home page, redi
     try std.testing.expect(unlimited.value.web == null);
     try std.testing.expect(unlimited.value.redirects == null);
     try std.testing.expect(unlimited.value.backlinks == null);
+}
+
+test "a paid answer reads reverse_ip, reverse_asn, reverse_ns, reverse_mx and a domain's company, beside the deprecated members" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/1.1.1.1", .ok(lookup_ok));
+    try harness.stub.route("/asn/9009", .ok(asn_ok));
+    try harness.stub.route("/domain/example.com", .ok(domain_ok));
+    var client = try harness.client(.{ .cache = null });
+    defer client.deinit();
+
+    const address = try client.lookup("1.1.1.1");
+    defer address.deinit();
+    try std.testing.expectEqual(8, address.value.reverse_ip.?.total);
+    try std.testing.expectEqualStrings("a.example", address.value.reverse_ip.?.domains.?[0]);
+    try std.testing.expectEqual(18, address.value.hosted_domains.?.total);
+    try std.testing.expectEqualStrings("h.example", address.value.hosted_domains.?.domains.?[0]);
+
+    const asn = try client.lookupAsn(9009);
+    defer asn.deinit();
+    try std.testing.expectEqual(9, asn.value.reverse_asn.?.total);
+    try std.testing.expectEqualStrings("b.example", asn.value.reverse_asn.?.domains.?[0]);
+    try std.testing.expectEqual(19, asn.value.hosted_domains.?.total);
+
+    const domain = try client.lookupDomain("example.com");
+    defer domain.deinit();
+    const reverse_ip = domain.value.reverse_ip.?;
+    try std.testing.expectEqualStrings("192.0.2.10", reverse_ip.ip);
+    try std.testing.expectEqual(4, reverse_ip.total);
+    try std.testing.expectEqualStrings("rip.example", reverse_ip.domains[0]);
+    try std.testing.expectEqual(3, domain.value.cohosted_domains.?.total);
+    try std.testing.expectEqual(5, domain.value.reverse_ns.?.total);
+    try std.testing.expectEqualStrings("rns.example", domain.value.reverse_ns.?.domains[0]);
+    try std.testing.expectEqual(6, domain.value.reverse_mx.?.total);
+    try std.testing.expectEqualStrings("rmx.example", domain.value.reverse_mx.?.domains[0]);
+    const company = domain.value.company.?;
+    try std.testing.expectEqualStrings("Co", company.name);
+    try std.testing.expectEqualStrings("co.example", company.domain);
+    try std.testing.expectEqualStrings("business", company.type);
+    try std.testing.expectEqualStrings("US", company.country);
 }
 
 test "a lookup answer with a member of the wrong type or missing, or a malformed date, is retried" {

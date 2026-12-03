@@ -101,6 +101,11 @@ pub const Answer = struct {
     abuse: ?AbuseContact = null,
     whois: ?Whois = null,
     rwhois: ?Rwhois = null,
+    /// How many registered domains resolve to the address, and the 10 most
+    /// popular; on a paid plan or a free key's full answers.
+    reverse_ip: ?ReverseIp = null,
+    /// Deprecated: use reverse_ip, which is the same object. Served beside it
+    /// until the next major version.
     hosted_domains: ?HostedDomains = null,
     /// The agent the `user_agent` sent with the lookup names, and whether the
     /// address bears it out; on a paid plan or a free key's full answers, and
@@ -456,6 +461,16 @@ pub const Rwhois = struct {
     };
 };
 
+/// From Reverse IP: how many registered domains resolve to the address, and
+/// the 10 most popular.
+pub const ReverseIp = struct {
+    /// How many registered domains resolve to the address.
+    total: i64,
+    /// Up to 10 of them, the most popular first; empty when none does.
+    domains: ?[]const []const u8 = null,
+};
+
+/// Deprecated: use `ReverseIp`, the same shape.
 pub const HostedDomains = struct {
     /// How many registered domains resolve to the address.
     total: i64,
@@ -511,13 +526,24 @@ pub const AsnAnswer = struct {
     /// Those AS numbers, ascending, up to 20000.
     downstreams: ?[]const i64 = null,
     /// How many registered domains it hosts, and the 10 most popular.
+    reverse_asn: ?ReverseAsn = null,
+    /// Deprecated: use reverse_asn, which is the same object. Served beside it
+    /// until the next major version.
     hosted_domains: ?AsnHostedDomains = null,
     /// As on `Answer`.
     cap_reached: ?bool = null,
 };
 
-/// From ASN Hosted Domains: how many registered domains the AS hosts, and the
-/// 10 most popular.
+/// From Reverse ASN: how many registered domains the AS hosts, and the 10 most
+/// popular.
+pub const ReverseAsn = struct {
+    /// How many registered domains resolve to an address the AS announces.
+    total: i64,
+    /// Up to 10 of them, the most popular first; empty when none does.
+    domains: ?[]const []const u8 = null,
+};
+
+/// Deprecated: use `ReverseAsn`, the same shape.
 pub const AsnHostedDomains = struct {
     /// How many registered domains resolve to an address the AS announces.
     total: i64,
@@ -559,7 +585,17 @@ pub const DomainAnswer = struct {
     /// empty where it resolves to none.
     hosting: ?[]const DomainHost = null,
     /// The other registered domains on its first IPv4 address.
+    reverse_ip: ?DomainReverseIp = null,
+    /// Deprecated: use reverse_ip, which is the same object. Served beside it
+    /// until the next major version.
     cohosted_domains: ?CohostedDomains = null,
+    /// The registered domains using it as their nameserver.
+    reverse_ns: ?DomainReverseNs = null,
+    /// The registered domains using it as their mail server.
+    reverse_mx: ?DomainReverseMx = null,
+    /// The company IP Company names by the domain, else by its registrable
+    /// domain; every member empty when it names none.
+    company: ?DomainCompany = null,
     /// The organization's IP ranges.
     ip_ranges: ?DomainIpRanges = null,
     /// Empty when `is_disposable` is false.
@@ -610,7 +646,51 @@ pub const DomainHost = struct {
     asn: Asn,
 };
 
-/// The other registered domains on the domain's first IPv4 address.
+/// From Reverse IP: the other registered domains on the domain's first IPv4
+/// address, how many and the 10 most popular.
+pub const DomainReverseIp = struct {
+    /// The domain's first IPv4 address, empty where it has none.
+    ip: []const u8,
+    /// How many other registered domains resolve to it.
+    total: i64,
+    /// Up to 10 of them, the most popular first, the domain itself left out.
+    domains: []const []const u8,
+};
+
+/// From Reverse NS: the registered domains using the domain as their
+/// nameserver, how many and the 10 most popular.
+pub const DomainReverseNs = struct {
+    /// How many other registered domains name this one in their own NS records.
+    total: i64,
+    /// Up to 10 of them, the most popular first, the domain itself left out.
+    domains: []const []const u8,
+};
+
+/// From Reverse MX: the registered domains using the domain as their mail
+/// server, how many and the 10 most popular.
+pub const DomainReverseMx = struct {
+    /// How many other registered domains name this one in their own MX records.
+    total: i64,
+    /// Up to 10 of them, the most popular first, the domain itself left out.
+    domains: []const []const u8,
+};
+
+/// The company IP Company names by the domain, else by its registrable domain:
+/// the same company an address lookup shows for its addresses. Every member is
+/// empty when none is named.
+pub const DomainCompany = struct {
+    /// The company, by the name most of its addresses carry in IP Company.
+    name: []const u8,
+    /// Its domain, the registrable one when the domain looked up is a subdomain
+    /// of it.
+    domain: []const u8,
+    /// What kind of organization: hosting, isp, business, education, government.
+    type: []const u8,
+    /// ISO 3166 country code, the one most of its addresses carry.
+    country: []const u8,
+};
+
+/// Deprecated: use `DomainReverseIp`, the same shape.
 pub const CohostedDomains = struct {
     /// The domain's first IPv4 address, empty where it has none.
     ip: []const u8,
@@ -738,8 +818,8 @@ pub fn parseServed(comptime T: type, gpa: Allocator, body: []const u8) ParseErro
 /// The answer a bogon gets, in the full shape the API serves at its widest plan:
 /// every flag present and false, every detail object present and empty, `web`
 /// empty, and location, AS, company, abuse contact and both registry records
-/// with every member empty, `hostname` empty and `hosted_domains` 0 with no
-/// domains. `user_agent` and `cap_reached` describe a served
+/// with every member empty, `hostname` empty, and `reverse_ip` and its
+/// deprecated twin `hosted_domains` 0 with no domains. `user_agent` and `cap_reached` describe a served
 /// answer, so they stay null.
 ///
 /// This is deliberately the WIDEST shape regardless of your plan, so a caller
@@ -793,6 +873,7 @@ pub fn bogonLookup(gpa: Allocator, ip: []const u8) Allocator.Error!Lookup {
         .abuse = .empty,
         .whois = .empty,
         .rwhois = .empty,
+        .reverse_ip = .{ .total = 0, .domains = &.{} },
         .hosted_domains = .{ .total = 0, .domains = &.{} },
     };
     return lookup;
