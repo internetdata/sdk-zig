@@ -42,7 +42,7 @@ pub const Request = struct {
 };
 
 /// Retries a transient failure, waiting whatever the server asked for over the
-/// caller's own backoff. A 429 WITHOUT `Retry-After` is a spent allowance rather
+/// caller's own backoff. A 429 WITHOUT `Retry-After` is a spent quota rather
 /// than a throttle and is not retried at all.
 pub fn send(transport: *Transport, gpa: Allocator, io: Io, request: Request) CallError![]u8 {
     const diag = request.diagnostics;
@@ -330,9 +330,9 @@ pub const Transport = struct {
     /// Where the OAuth requests go: the apex of `base_url`'s host, since the
     /// authorization server is mounted there rather than on the API host.
     oauth_base_url: []const u8,
-    /// `Authorization: Bearer <key>`, built once and owned, so a caller is free
-    /// to drop the key it passed in. Null when the client holds no key, and the
-    /// header is then left off entirely rather than sent empty.
+    // `Authorization: Bearer <key>`, built once and owned, so a caller is free
+    // to drop the key it passed in. Null when the client holds no key, and the
+    // header is then left off entirely rather than sent empty.
     authorization: ?[]const u8,
 
     /// A response body may not exceed this. The largest thing the API answers
@@ -727,7 +727,7 @@ fn readBody(
 }
 
 /// `Retry-After` is seconds or an HTTP date. Its PRESENCE is what makes a 429 a
-/// throttle rather than a spent allowance, so the two are read separately: a
+/// throttle rather than a spent quota, so the two are read separately: a
 /// value that will not parse still counts as the server asking us to wait, and
 /// the retry then falls back to the client's own backoff.
 fn readRetryAfter(head: std.http.Client.Response.Head, io: Io) struct { present: bool, seconds: ?u64 } {

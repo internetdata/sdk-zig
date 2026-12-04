@@ -2,17 +2,19 @@
 //! API: what every InternetData database says about an IP address, an AS or a
 //! domain, and the licensed databases themselves, downloaded as CSV.GZ or MMDB.
 //!
-//! Start with `Client.init` and `Client.lookup`. No API key is needed: without
-//! one a lookup answers the basics, and a free key answers every field on its
-//! organization's first lookups each UTC day. A batch needs a paid plan, and
-//! `Client.database()` a key carrying the `db.download` scope. `Client.oauth()`
-//! signs a person in, and never needs a key.
+//! Start with `Client.init` and `Client.lookup`, with a free API key from the
+//! console at https://app.internetdata.io: it answers the basics on its
+//! organization's quota, and past the quota each lookup fails with
+//! `error.QuotaExceeded` until the quota resets. The Data plan answers every
+//! field. A batch needs a paid plan, and `Client.database()` a key carrying the
+//! `db.download` scope. `Client.oauth()` signs a person in, and never needs a
+//! key.
 //!
 //! ```
 //! var threaded: std.Io.Threaded = .init(gpa, .{});
 //! defer threaded.deinit();
 //!
-//! var client = try internetdata.Client.init(gpa, threaded.io(), .{});
+//! var client = try internetdata.Client.init(gpa, threaded.io(), .{ .api_key = key });
 //! defer client.deinit();
 //!
 //! const result = try client.lookup("146.70.116.130");

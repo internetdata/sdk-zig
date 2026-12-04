@@ -4,12 +4,12 @@ const lookup = @import("lookup.zig");
 
 /// Why a request failed.
 ///
-/// `QuotaExceeded` is two things, neither retried. A 429 is a spent allowance of
-/// the key's own, told from `RateLimited` (the API protecting itself, carrying
+/// `QuotaExceeded` is two things, neither retried. A 429 is the organization's
+/// spent quota (or a paid key's reached overage cap), which lasts until the
+/// quota resets, told from `RateLimited` (the API protecting itself, carrying
 /// `Retry-After`, and retrying works) by that header alone. A lookup answered
-/// with `cap_reached` true is the other, status 200: the organization's lookups
-/// with every field are used up and the answer has the basics, which
-/// `Diagnostics.result` holds.
+/// with `cap_reached` true (none is today) is the other, status 200: the answer
+/// is in `Diagnostics.result`.
 pub const Error = error{
     BadRequest,
     Unauthorized,
@@ -79,7 +79,7 @@ pub fn kindName(err: CallError) []const u8 {
 /// read (the header also permits an HTTP date) must not turn a throttle into a
 /// spent quota.
 pub fn classify(status: u16, retry_after_present: bool) Error {
-    // Present means transient, absent means an allowance is spent. Nothing else
+    // Present means transient, absent means a quota is spent. Nothing else
     // in the response separates the two.
     if (status == 429) {
         return if (retry_after_present) error.RateLimited else error.QuotaExceeded;
@@ -116,7 +116,7 @@ pub const capped_message = "this organization's lookups with every field are use
 pub const Diagnostics = struct {
     status: ?u16 = null,
     /// How long the server asked us to wait. Null when it did not ask, which on
-    /// a 429 means an allowance is spent rather than throttled.
+    /// a 429 means a quota is spent rather than throttled.
     retry_after_s: ?u64 = null,
     message_buf: [max_message_len]u8 = undefined,
     message_len: usize = 0,
@@ -124,15 +124,16 @@ pub const Diagnostics = struct {
     error_code_len: ?usize = null,
     error_description_buf: [max_message_len]u8 = undefined,
     error_description_len: ?usize = null,
-    /// The answer behind a capped lookup's `error.QuotaExceeded`, which has the
-    /// basics: the status is 200 and the message `capped_message`. Null after any
-    /// other outcome. Owned here: read it before the next call, or `deinit`.
+    /// The answer behind a capped lookup's `error.QuotaExceeded` (a `cap_reached`
+    /// of true; none is today): the status is 200 and the message
+    /// `capped_message`. Null after any other outcome. Owned here: read it before
+    /// the next call, or `deinit`.
     result: ?Result = null,
 
     /// The answer a capped lookup raised `error.QuotaExceeded` with, typed as the
     /// call's own answer: `lookup` and `myIp` (and a batch entry) give an
-    /// `address`, `lookupAsn` an `asn` and `lookupDomain` a `domain`. It has the
-    /// basics, and `cap_reached` true.
+    /// `address`, `lookupAsn` an `asn` and `lookupDomain` a `domain`. Its
+    /// `cap_reached` is true.
     pub const Result = union(enum) {
         address: *lookup.Lookup,
         asn: *lookup.AsnLookup,

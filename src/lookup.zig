@@ -25,9 +25,9 @@ const Allocator = std.mem.Allocator;
 /// above it is false, and so does an empty `web`. A populated one always
 /// carries every one of its keys, empty values included.
 ///
-/// An answer whose `cap_reached` is true has the basics only: a lookup that reads
-/// one raises `error.QuotaExceeded` and hands it back as `Diagnostics.result`,
-/// so it is never read as a full answer by accident.
+/// An answer whose `cap_reached` is true (none is today) is never handed back as
+/// one: a lookup that reads it raises `error.QuotaExceeded` and gives it as
+/// `Diagnostics.result`, so it is never read as a full answer by accident.
 ///
 /// Mirrors `components.schemas.LookupResponse` in spec/openapi.yaml. Field names
 /// are the wire names, so `std.json` matches them without a rename table, and a
@@ -49,24 +49,24 @@ pub const Answer = struct {
     is_cdn: ?bool = null,
     /// Bot IP: an automated client's address, such as a search engine's or an AI
     /// company's crawler, an uptime monitor, an internet scanner or a webhook
-    /// sender. `bot` says whose. On a paid plan or a free key's full answers;
+    /// sender. `bot` says whose. On a paid plan;
     /// null when the answer leaves it out (the basics), as for the seven flags
     /// below it.
     is_bot: ?bool = null,
     is_anycast: bool,
-    /// Carrier IP: a mobile carrier's address space. On a paid plan or a free key's full answers.
+    /// Carrier IP: a mobile carrier's address space. On a paid plan.
     is_carrier: ?bool = null,
-    /// Satellite IP: a satellite operator's address space. On a paid plan or a free key's full answers.
+    /// Satellite IP: a satellite operator's address space. On a paid plan.
     is_satellite: ?bool = null,
-    /// SSH IP: an SSH server answered here. On a paid plan or a free key's full answers.
+    /// SSH IP: an SSH server answered here. On a paid plan.
     is_ssh: ?bool = null,
-    /// SMTP IP: a mail server answered here. On a paid plan or a free key's full answers.
+    /// SMTP IP: a mail server answered here. On a paid plan.
     is_smtp: ?bool = null,
-    /// Web IP: a web server answered here on port 80 or 443. On a paid plan or a free key's full answers.
+    /// Web IP: a web server answered here on port 80 or 443. On a paid plan.
     is_web: ?bool = null,
-    /// DNS Resolver IP: an open DNS resolver answered here. On a paid plan or a free key's full answers.
+    /// DNS Resolver IP: an open DNS resolver answered here. On a paid plan.
     is_dns_resolver: ?bool = null,
-    /// BitTorrent IP: a BitTorrent client was seen here in the last 90 days. On a paid plan or a free key's full answers.
+    /// BitTorrent IP: a BitTorrent client was seen here in the last 90 days. On a paid plan.
     is_bittorrent: ?bool = null,
     vpn: ?ClassDetail = null,
     tor: ClassDetail,
@@ -77,7 +77,7 @@ pub const Answer = struct {
     pubproxy: ?PubproxyDetail = null,
     hosting: ?ClassDetail = null,
     cdn: ?ClassDetail = null,
-    /// Whose bot uses the address, on a paid plan or a free key's full answers;
+    /// Whose bot uses the address, on a paid plan;
     /// empty when `is_bot` is false.
     bot: ?BotDetail = null,
     carrier: ?CarrierDetail = null,
@@ -90,32 +90,31 @@ pub const Answer = struct {
     bittorrent: ?BitTorrentDetail = null,
     location: Location,
     asn: Asn,
-    /// Who uses the address, on a paid plan or a free key's full answers; null
+    /// Who uses the address, on a paid plan; null
     /// when the answer leaves it out (the basics).
     company: ?Company = null,
     /// The name the address's reverse DNS (PTR) record points to, empty when it
     /// has none.
     hostname: []const u8,
-    /// Where to report abuse from the address, on a paid plan or a free key's
-    /// full answers; null when the answer leaves it out (the basics).
+    /// Where to report abuse from the address, on a paid plan; null when the
+    /// answer leaves it out (the basics).
     abuse: ?AbuseContact = null,
     whois: ?Whois = null,
     rwhois: ?Rwhois = null,
     /// How many registered domains resolve to the address, and the 10 most
-    /// popular; on a paid plan or a free key's full answers.
+    /// popular; on a paid plan.
     reverse_ip: ?ReverseIp = null,
     /// Deprecated: use reverse_ip, which is the same object. Served beside it
     /// until the next major version.
     hosted_domains: ?HostedDomains = null,
     /// The agent the `user_agent` sent with the lookup names, and whether the
-    /// address bears it out; on a paid plan or a free key's full answers, and
+    /// address bears it out; on a paid plan, and
     /// only when one was sent. A bogon is answered locally and never carries one.
     user_agent: ?UserAgentVerdict = null,
-    /// On every answer to a key, and on no other: false while the answer has
-    /// every field, true once its organization's allowance is used up (a free
-    /// key's full answers for the UTC day, a paid key's quota or overage cap)
-    /// and the answer has the basics. A paid key's lookups answered past it are
-    /// not billed. A lookup that reads a true one raises `error.QuotaExceeded`.
+    /// On every answer, false: a key past its organization's quota, or a paid
+    /// key's overage cap, is refused with a 429 rather than answered, and the
+    /// member stays for the clients that read it. A lookup that reads a true one
+    /// raises `error.QuotaExceeded`.
     cap_reached: ?bool = null,
 };
 
@@ -352,8 +351,8 @@ pub const Asn = struct {
     name: []const u8,
     /// The AS operator's own domain.
     domain: []const u8,
-    /// The kind of network it runs, e.g. `isp` or `hosting`. On a paid plan or a
-    /// free key's full answers; null when the answer leaves it out.
+    /// The kind of network it runs, e.g. `isp` or `hosting`. On a paid plan;
+    /// null when the answer leaves it out.
     type: ?[]const u8 = null,
     /// The announced prefix covering the address.
     prefix: []const u8,

@@ -18,17 +18,14 @@ fn examples(gpa: std.mem.Allocator, key: []const u8) !void {
     var threaded: std.Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
 
-    var keyless = try internetdata.Client.init(gpa, threaded.io(), .{});
-    defer keyless.deinit();
+    var client = try internetdata.Client.init(gpa, threaded.io(), .{ .api_key = key });
+    defer client.deinit();
 
-    const result = try keyless.lookup("146.70.116.130");
+    const result = try client.lookup("146.70.116.130");
     defer result.deinit();
     std.debug.print("{s}\n", .{result.value.location.country});
     std.debug.print("{s}\n", .{result.value.asn.name});
     std.debug.print("{s}\n", .{result.value.asn.domain});
-
-    var client = try internetdata.Client.init(gpa, threaded.io(), .{ .api_key = key });
-    defer client.deinit();
 
     const paid = try client.lookup("146.70.116.130");
     defer paid.deinit();
@@ -81,10 +78,11 @@ fn examples(gpa: std.mem.Allocator, key: []const u8) !void {
     defer agent_batch.deinit();
 
     var sized = try internetdata.Client.init(gpa, threaded.io(), .{
+        .api_key = key,
         .cache = .{ .max_entries = 50_000, .ttl = .fromSeconds(6 * 60 * 60) },
     });
     defer sized.deinit();
-    var uncached = try internetdata.Client.init(gpa, threaded.io(), .{ .cache = null });
+    var uncached = try internetdata.Client.init(gpa, threaded.io(), .{ .api_key = key, .cache = null });
     defer uncached.deinit();
 
     const bogon = try client.lookup("192.168.1.1");
@@ -172,7 +170,7 @@ fn examples(gpa: std.mem.Allocator, key: []const u8) !void {
     const retried = try client.database().list(.{ .retries = 4 });
     defer retried.deinit();
 
-    var bounded = try internetdata.Client.init(gpa, threaded.io(), .{ .timeout = .fromSeconds(10) });
+    var bounded = try internetdata.Client.init(gpa, threaded.io(), .{ .api_key = key, .timeout = .fromSeconds(10) });
     defer bounded.deinit();
     const quick = try bounded.lookupWith("1.1.1.1", .{ .timeout = .fromMilliseconds(500) });
     defer quick.deinit();

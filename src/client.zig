@@ -36,16 +36,13 @@ pub const CacheOptions = struct {
 };
 
 pub const Options = struct {
-    /// Without one a lookup answers the basics: the flags and detail every
-    /// plan answers, `location`, `asn` and `hostname`, until the address's
-    /// daily allowance is used up, and then `error.QuotaExceeded`. `company`
-    /// and `abuse` are a free key's full answers' or a paid plan's, and read
-    /// null without them. A free key answers every field on its
-    /// organization's first lookups each UTC day, then the basics, which raise
-    /// `error.QuotaExceeded` too, the answer in `Diagnostics.result`. A batch
-    /// needs a key on a paid plan, and the database calls one carrying the
-    /// `db.download` scope; a client built without one sends no `Authorization`
-    /// header at all, rather than refusing to build. `oauth()` never sends one.
+    /// Your API key: create a free one in the console at
+    /// https://app.internetdata.io. A free key answers the basics on its
+    /// organization's quota, and past the quota each lookup fails with
+    /// `error.QuotaExceeded` until the quota resets. The Data plan answers every
+    /// field, `company` and `abuse` among them. A batch needs a key on a paid
+    /// plan, and the database calls one carrying the `db.download` scope.
+    /// `oauth()` never sends the key. The blanks around it are dropped.
     api_key: ?[]const u8 = null,
     /// Without a trailing slash, or with any number of them. `oauth()` goes to
     /// its host's apex: `api.` dropped, `api-<env>.` becoming `<env>.`, and any
@@ -87,7 +84,7 @@ pub const CallOptions = struct {
     /// `BUILD_GONE` in `diagnostics`.
     build: ?[]const u8 = null,
     /// The `User-Agent` header of the request you are deciding on, sent as
-    /// `user_agent`. With every field, on a paid plan or a free key's full answers, the answer
+    /// `user_agent`. With every field, on the Data plan, the answer
     /// then carries `user_agent`: the agent it names, and whether the address
     /// bears that out. Read by `lookupWith` and `myIpWith`; `lookupAsnWith`,
     /// `lookupDomainWith` and `myEntitlementWith` refuse one with
@@ -243,11 +240,12 @@ pub const Client = struct {
     /// `lookup`, with this call's own retry budget and timeout, and somewhere to
     /// put the detail behind a failure.
     ///
-    /// An answer with `cap_reached` true, fresh or cached, is not returned: the
-    /// call fails with `error.QuotaExceeded`, status 200, and `diagnostics`
-    /// holds the answer, which has the basics, as `result.address`. It is never
-    /// retried, and no option turns it off. A bogon and a lookup without a key
-    /// never raise it.
+    /// A key past its organization's quota is refused with a 429, which fails the
+    /// call with `error.QuotaExceeded`, never retried. An answer with
+    /// `cap_reached` true (none is today), fresh or cached, is not returned
+    /// either: the call fails with `error.QuotaExceeded`, status 200, and
+    /// `diagnostics` holds the answer as `result.address`. No option turns it
+    /// off. A bogon never raises it.
     pub fn lookupWith(self: *Client, ip: []const u8, options: CallOptions) CallError!Lookup {
         return refuseCapped(lookup_mod.Answer, try self.lookupServed(ip, options), options.diagnostics);
     }
@@ -441,8 +439,8 @@ pub const Client = struct {
     /// Looks up the address this client is calling from. The caller owns the
     /// result and must `deinit` it.
     ///
-    /// The same answer `lookup` would give for that address, at the same cost
-    /// against your allowance. The address is the one our edge observed, so a
+    /// The same answer `lookup` would give for that address, counted the same
+    /// against your quota. The address is the one our edge observed, so a
     /// call made through a proxy or a VPN reports the exit it left through -
     /// usually the point of asking.
     ///
@@ -480,14 +478,13 @@ pub const Client = struct {
     /// `myIp` and means something quite different: one is which address you are
     /// calling FROM, the other is what the key you are calling WITH may spend.
     ///
-    /// Unlike a lookup there is no useful unauthenticated answer, so a client
-    /// built without an API key gets `error.Unauthorized` rather than a partial
-    /// one.
+    /// It needs an API key: without one the call fails with `error.Unauthorized`.
     ///
-    /// Usage counts against the ALLOWANCE WINDOW - on a paid plan the
-    /// anniversary of the subscription, not the calendar month and not the
-    /// billing period, and on the free plan the UTC day - and it is the same
-    /// number a lookup is gated on.
+    /// Usage counts against the organization's quota, from `window_start` to
+    /// `window_end`, and it is the same number a lookup is gated on.
+    /// `hard_limit` is where answers stop (on the free plan, the quota); null
+    /// means never, the normal state of a paid plan with no overage cap, which
+    /// is not the same as zero.
     ///
     /// Deliberately NOT cached: the whole point is what has been spent, and a
     /// cached answer is a wrong one within seconds of the next request.
@@ -523,15 +520,16 @@ pub const Client = struct {
     /// value, so one bad entry cannot lose the rest of the answers: the API
     /// reports a per-entry failure with the status the single lookup would have
     /// answered, and a chunk that fails as a whole marks every address in it.
-    /// The batch endpoint needs a paid plan: without a key every address in a
-    /// request of two or more fails with `Unauthorized`, and a free-plan
-    /// key's request of two or more with `BadRequest` (HTTP 402). A request
-    /// of one address is answered as its lookup would be.
+    /// The batch endpoint needs a paid plan: a free-plan key's request of two or
+    /// more fails with `BadRequest` (HTTP 402). A request of one address is
+    /// answered as its lookup would be. An address the quota did not cover is
+    /// that entry's `error.QuotaExceeded`, a 429 the API puts in the batch's
+    /// `errors`, never retried.
     ///
-    /// An entry answered with `cap_reached` true, fresh or cached, is that
-    /// entry's `error.QuotaExceeded`, status 200, never retried: its
-    /// `diagnostics.result.address` holds its answer, which has the basics, and
-    /// the batch returns with every other entry answered.
+    /// An entry whose answer has `cap_reached` true (none does today), fresh or
+    /// cached, is that entry's `error.QuotaExceeded` too, status 200, never
+    /// retried: its `diagnostics.result.address` holds its answer, and the batch
+    /// returns with every other entry answered.
     pub fn lookupBatch(
         self: *Client,
         ips: []const []const u8,
@@ -1119,10 +1117,10 @@ fn runWorker(work: *Work) void {
 }
 
 /// `served`, or `error.QuotaExceeded` when it carries `cap_reached` true: the
-/// answer has the basics only, so it moves into `diag`, which a caller then
-/// owns, as `result`; without a `Diagnostics` it is freed. Status 200, never
-/// retried, which is why this runs after the retries. A bogon, a keyless answer
-/// and any other carry no such flag, and pass.
+/// answer moves into `diag`, which a caller then owns, as `result`; without a
+/// `Diagnostics` it is freed. Status 200, never
+/// retried, which is why this runs after the retries. A bogon and any other
+/// answer without the flag pass.
 fn refuseCapped(comptime T: type, served: lookup_mod.Served(T), diag: ?*Diagnostics) error{ QuotaExceeded, OutOfMemory }!lookup_mod.Served(T) {
     if (!(served.value.cap_reached orelse false)) return served;
     const sink = diag orelse {
@@ -1190,7 +1188,7 @@ fn member(value: std.json.Value, name: []const u8) ?std.json.ObjectMap {
 
 /// A per-entry failure inside a successful batch: the status the single lookup
 /// would have answered, and its message, with no headers at all - so a 429 here
-/// is a spent allowance, which is the only kind the API puts in an entry.
+/// is a spent quota, which is the only kind the API puts in an entry.
 fn entryFailure(value: std.json.Value) Batch.Failure {
     var failure: Batch.Failure = .{ .err = error.ServerError };
     failure.diagnostics.status = 200;

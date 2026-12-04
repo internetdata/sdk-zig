@@ -216,12 +216,12 @@ pub const Cache = struct {
         self.store(io, key, body);
     }
 
-    /// The longest an answer past a reached cap is held.
+    /// The longest an answer marked `cap_reached` is held.
     pub const reduced_ttl: Io.Duration = .fromSeconds(60);
 
     /// How long `body` stays: the time to live, or at most a minute for an answer
-    /// marked `cap_reached`, which a new UTC day, an upgrade or a raised cap ends.
-    /// Still cached, so a busy process past its full answers does not send every
+    /// marked `cap_reached`, which the quota's reset, an upgrade or a raised
+    /// overage cap ends. Still cached, so a busy process does not send every
     /// repeat of an address to the API, each hit raising `error.QuotaExceeded` again.
     fn lifeOf(self: *const Cache, body: []const u8) Io.Duration {
         if (!isReduced(self.gpa, body)) return self.ttl;
@@ -276,7 +276,7 @@ pub const Cache = struct {
     }
 };
 
-/// Whether a served body is a reached cap's answer. Only an answer already read
+/// Whether a served body is marked `cap_reached`. Only an answer already read
 /// reaches the cache, so one this cannot read is held as any other, for the time
 /// to live.
 fn isReduced(gpa: Allocator, body: []const u8) bool {
