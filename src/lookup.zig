@@ -44,6 +44,9 @@ pub const Answer = struct {
     is_resproxy: ?bool = null,
     is_dcproxy: ?bool = null,
     is_mobproxy: ?bool = null,
+    /// ISP Proxy IP: a proxy server in a datacenter, on address space an
+    /// internet service provider registers or announces. On a paid plan.
+    is_ispproxy: ?bool = null,
     is_pubproxy: ?bool = null,
     is_hosting: ?bool = null,
     is_cdn: ?bool = null,
@@ -74,6 +77,8 @@ pub const Answer = struct {
     resproxy: ?ProxyDetail = null,
     dcproxy: ?ProxyDetail = null,
     mobproxy: ?ProxyDetail = null,
+    /// ISP Proxy IP's row; empty when `is_ispproxy` is false. On a paid plan.
+    ispproxy: ?IspproxyDetail = null,
     pubproxy: ?PubproxyDetail = null,
     hosting: ?ClassDetail = null,
     cdn: ?ClassDetail = null,
@@ -143,6 +148,28 @@ pub const ProxyDetail = struct {
     hits: ?i64 = null,
     hits_days_pct: ?i64 = null,
     providers_num: ?i64 = null,
+};
+
+/// ISP Proxy IP: a proxy server in a datacenter, on address space an internet
+/// service provider registers or announces, listed at least once in the last 90
+/// days. It has no hit counts: those belong to `ProxyDetail`. Dates are
+/// `YYYY-MM-DD`.
+pub const IspproxyDetail = struct {
+    /// The proxy network's ID in its catalog, empty where unattributed.
+    provider: ?[]const u8 = null,
+    /// The name the catalog gives it.
+    provider_name: ?[]const u8 = null,
+    /// The first day the address was listed as an ISP proxy, kept while it stays
+    /// listed.
+    first_seen: ?[]const u8 = null,
+    /// The last day it was listed, earlier than the newest day once it is no
+    /// longer listed.
+    last_seen: ?[]const u8 = null,
+    /// `high` where a proxy service is known to sell or run the address,
+    /// `medium` where it runs as a proxy server whose seller isn't known, `low`
+    /// where it shares a leased block with such addresses. A string, so a value
+    /// added later does not fail the answer.
+    confidence: ?[]const u8 = null,
 };
 
 /// The address in Public Proxy IP: whether a public proxy listens on it
@@ -836,6 +863,7 @@ pub fn bogonLookup(gpa: Allocator, ip: []const u8) Allocator.Error!Lookup {
         .is_resproxy = false,
         .is_dcproxy = false,
         .is_mobproxy = false,
+        .is_ispproxy = false,
         .is_pubproxy = false,
         .is_hosting = false,
         .is_cdn = false,
@@ -854,6 +882,7 @@ pub fn bogonLookup(gpa: Allocator, ip: []const u8) Allocator.Error!Lookup {
         .resproxy = .{},
         .dcproxy = .{},
         .mobproxy = .{},
+        .ispproxy = .{},
         .pubproxy = .{},
         .hosting = .{},
         .cdn = .{},

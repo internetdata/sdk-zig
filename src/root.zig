@@ -87,6 +87,7 @@ pub const DomainReverseNs = @import("lookup.zig").DomainReverseNs;
 pub const DomainWeb = @import("lookup.zig").DomainWeb;
 pub const DomainWebLinks = @import("lookup.zig").DomainWebLinks;
 pub const HostedDomains = @import("lookup.zig").HostedDomains;
+pub const IspproxyDetail = @import("lookup.zig").IspproxyDetail;
 pub const Location = @import("lookup.zig").Location;
 pub const Lookup = @import("lookup.zig").Lookup;
 pub const ProxyDetail = @import("lookup.zig").ProxyDetail;

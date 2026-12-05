@@ -63,7 +63,7 @@ Everything the client hands back is allocated with the allocator you gave `init`
 
 ### The Data plan's fields
 
-The Data plan answers every field: `is_vpn`, `is_hosting`, `is_cdn`, the four proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent` as well, the detail behind each flag (`bot` names whose bot is behind `is_bot`, what it does and whether its operator vouches for the address), the rest of `location` and `asn`, `company` and `abuse`, `whois`, `rwhois` and `reverse_ip`, and `user_agent`, when a lookup sends the user agent of the request you are deciding on (below):
+The Data plan answers every field: `is_vpn`, `is_hosting`, `is_cdn`, the five proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent` as well, the detail behind each flag (`bot` names whose bot is behind `is_bot`, what it does and whether its operator vouches for the address), the rest of `location` and `asn`, `company` and `abuse`, `whois`, `rwhois` and `reverse_ip`, and `user_agent`, when a lookup sends the user agent of the request you are deciding on (below):
 
 ```zig
 const result = try client.lookup("146.70.116.130");
@@ -74,6 +74,8 @@ std.debug.print("{s}\n", .{result.value.vpn.?.provider_name.?}); // Mullvad, on 
 std.debug.print("{s}\n", .{result.value.location.city.?});       // Vienna, on the Data plan
 std.debug.print("{s}\n", .{result.value.company.?.name});        // who uses the address, on the Data plan
 ```
+
+`is_ispproxy` and `ispproxy` are Data plan members too: an ISP proxy, a proxy server in a datacenter on address space an internet service provider registers or announces, so you can treat it apart from a datacenter proxy. `ispproxy` names the `provider`, the `first_seen` and `last_seen` days and a `confidence` of `high`, `medium` or `low`.
 
 The API answers a key past its organization's quota with a `429`, which the call raises as `error.QuotaExceeded`: it lasts until the quota resets, so the library never retries it. An answer whose `cap_reached` is true (none is today) is not handed back as an answer either: the call fails with `error.QuotaExceeded`, status 200, and the answer is in `diagnostics.result`. Pass a `Diagnostics` and catch it:
 
@@ -442,7 +444,7 @@ Each redirect URI must be https on a public host name, or http on a loopback add
 
 ### Absent is not false
 
-The basics, which a free key gets, leave out `is_vpn`, `is_hosting`, `is_cdn`, the four proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, the detail behind every flag but Tor's and relay's (`bot` among it), `whois`, `rwhois` and `reverse_ip` (and its deprecated twin `hosted_domains`), `company` and `abuse`, and the rest of `location` and `asn`, `asn.type` among it. Every one of them reads `null` when the answer leaves it out, never `false`, `""` or an empty object, and a member the API does serve as `false` is `false`. `cap_reached` is false on every answer: a key past its organization's quota, or a paid key's overage cap, is refused with a `429` rather than answered, and the member stays for the clients that read it; a lookup that reads a true one raises `error.QuotaExceeded` (above). `user_agent` is there only when the lookup sent one, with every field. `null` means "not in your plan", not "checked, and no".
+The basics, which a free key gets, leave out `is_vpn`, `is_hosting`, `is_cdn`, the five proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, the detail behind every flag but Tor's and relay's (`bot` among it), `whois`, `rwhois` and `reverse_ip` (and its deprecated twin `hosted_domains`), `company` and `abuse`, and the rest of `location` and `asn`, `asn.type` among it. Every one of them reads `null` when the answer leaves it out, never `false`, `""` or an empty object, and a member the API does serve as `false` is `false`. `cap_reached` is false on every answer: a key past its organization's quota, or a paid key's overage cap, is refused with a `429` rather than answered, and the member stays for the clients that read it; a lookup that reads a true one raises `error.QuotaExceeded` (above). `user_agent` is there only when the lookup sent one, with every field. `null` means "not in your plan", not "checked, and no".
 
 ```zig
 const vpn = result.value.is_vpn orelse false;    // when you only want the flag

@@ -1721,6 +1721,10 @@ const wrong_answers = [_]Case{
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"accuracy_radius\":20", .to = "\"accuracy_radius\":\"20\"" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"is_vpn\":true", .to = "\"is_vpn\":\"false\"" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"is_vpn\":true", .to = "\"is_vpn\":true,\"cap_reached\":\"true\"" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"is_vpn\":true", .to = "\"is_vpn\":true,\"is_ispproxy\":\"true\"" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"ispproxy\":\"x\"," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"ispproxy\":{\"provider\":1}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"ispproxy\":{\"confidence\":1}," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "[\"http\"]", .to = "[null]" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"hostname\":\"h\",", .to = "" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"is_tor\":false,", .to = "" },
@@ -1793,6 +1797,8 @@ const wrong_answers = [_]Case{
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"smtp\":{\"first_seen\":\"20261020\"}," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"dns_resolver\":{\"last_seen\":\"2026-10-20\\n\"}," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"bittorrent\":{\"first_seen\":\"2025-02-29\"}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"ispproxy\":{\"first_seen\":\"2026-02-30\"}," },
+    .{ .path = "/myip", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"ispproxy\":{\"last_seen\":\"tomorrow\"}," },
     .{ .path = "/myip", .body = lookup_ok, .from = "\"confidence\":\"high\",\"last_seen\":\"2026-10-20\"", .to = "\"confidence\":\"high\",\"last_seen\":\"2026/10/20\"" },
     .{ .path = "/asn/9009", .body = asn_ok, .from = "\"first_seen\":\"2026-10-02\"", .to = "\"first_seen\":\"2026-10-02 \"" },
     .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"ip\":\"192.0.2.10\",\"last_seen\":\"2026-11-08\"", .to = "\"ip\":\"192.0.2.10\",\"last_seen\":\"2026-11-8\"" },
@@ -2006,6 +2012,58 @@ test "a batch entry with a member of the wrong type or missing fails that addres
         },
     };
     try std.testing.expect(batch.get("9.9.9.9").? == .ok);
+}
+
+test "an ISP proxy answer reads its own row with no counts, a new confidence as served, and a bogon and the basics carry the right shape" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/1.1.1.1", .{ .body = try lookupBody(harness, "1.1.1.1",
+        \\"is_ispproxy":true,"ispproxy":{"provider":"proxyco","provider_name":"ProxyCo","first_seen":"2026-09-05",
+        \\"last_seen":"2026-11-20","confidence":"medium"}
+    ) });
+    try harness.stub.route("/8.8.8.8", .{ .body = try lookupBody(harness, "8.8.8.8", "\"is_ispproxy\":true,\"ispproxy\":{\"confidence\":\"certain\"}") });
+    try harness.stub.route("/9.9.9.9", .{ .body = try lookupBody(harness, "9.9.9.9", "\"is_ispproxy\":false,\"ispproxy\":{}") });
+    try harness.stub.route("/4.4.4.4", .{ .body = try lookupBody(harness, "4.4.4.4", "") });
+    var client = try harness.client(.{ .retries = 0, .cache = null });
+    defer client.deinit();
+
+    const isp = try client.lookup("1.1.1.1");
+    defer isp.deinit();
+    try std.testing.expectEqual(@as(?bool, true), isp.value.is_ispproxy);
+    const row = isp.value.ispproxy.?;
+    try std.testing.expectEqualStrings("proxyco", row.provider.?);
+    try std.testing.expectEqualStrings("ProxyCo", row.provider_name.?);
+    try std.testing.expectEqualStrings("2026-09-05", row.first_seen.?);
+    try std.testing.expectEqualStrings("2026-11-20", row.last_seen.?);
+    try std.testing.expectEqualStrings("medium", row.confidence.?);
+    // Its own row: a datacenter proxy's counts are not here.
+    try std.testing.expect(!@hasField(internetdata.IspproxyDetail, "hits"));
+    try std.testing.expect(!@hasField(internetdata.IspproxyDetail, "providers_num"));
+
+    const later = try client.lookup("8.8.8.8");
+    defer later.deinit();
+    try std.testing.expectEqualStrings("certain", later.value.ispproxy.?.confidence.?);
+
+    const flagless = try client.lookup("9.9.9.9");
+    defer flagless.deinit();
+    try std.testing.expectEqual(@as(?bool, false), flagless.value.is_ispproxy);
+    try std.testing.expect(flagless.value.ispproxy != null);
+    try std.testing.expect(flagless.value.ispproxy.?.provider == null);
+
+    // The basics leave both out, which reads null, never false or empty.
+    const basics = try client.lookup("4.4.4.4");
+    defer basics.deinit();
+    try std.testing.expectEqual(@as(?bool, null), basics.value.is_ispproxy);
+    try std.testing.expect(basics.value.ispproxy == null);
+
+    // A bogon is answered here in the widest shape, which carries both.
+    const bogon = try client.lookup("10.0.0.1");
+    defer bogon.deinit();
+    try std.testing.expectEqual(@as(?bool, false), bogon.value.is_ispproxy);
+    try std.testing.expect(bogon.value.ispproxy != null);
+    try std.testing.expect(bogon.value.ispproxy.?.provider == null);
+    try std.testing.expectEqual(4, harness.stub.callCount());
 }
 
 test "an answer of the basics, without the eight paid flags, asn.type, company and abuse, reads them null in a lookup, myIp and every batch entry" {
