@@ -5,10 +5,12 @@
 //! the spec requires are always there; a member a plan leaves out is ABSENT
 //! rather than false, empty or zero, inside a shared object too; and a field the
 //! key's answer serves that the keyless one does not is null in the keyless
-//! result. The suite's key is on the free plan, whose organization usually has
-//! the UTC day's full lookups spent, so a keyed lookup EITHER answers with
-//! `cap_reached` false OR raises `QuotaExceeded` carrying the basics with
-//! `cap_reached` true: each assertion is by relation to which, never a count.
+//! result. The suite's key is on the free plan, which answers the basics on its
+//! organization's quota, every paid member absent and `cap_reached` false, and
+//! past the quota refuses with a 429 that carries no `Retry-After`. Every CI run
+//! shares that quota, so a keyed lookup EITHER answers the basics OR raises
+//! `QuotaExceeded` once, unretried: each assertion is by relation to which,
+//! never a count.
 //!
 //! Keyless calls are budgeted at three for the whole suite (an address, an AS
 //! and a domain, on staging, retries off): a keyless day spent is a 429.
@@ -45,11 +47,18 @@ test "a keyless lookup answers every plan's members and leaves the paid ones out
     defer keyed.deinit();
     var diagnostics: internetdata.Diagnostics = .{};
     defer diagnostics.deinit();
-    const wide = try lookupKeyed(&keyed.client, staging.probe, &diagnostics);
-    defer wide.deinit();
+    const outcome = try lookupKeyed(&keyed.client, staging.probe, &diagnostics);
+    defer outcome.deinit();
     try std.testing.expect(keyed.proxy.carriedKey());
+    // Sent once either way. A spent quota answered nothing to compare, and its raise
+    // was held to its shape on the way out of `lookupKeyed`.
+    try std.testing.expectEqual(1, keyed.proxy.seen().len);
+    const wide = switch (outcome) {
+        .answered => |answer| answer,
+        .spent => return,
+    };
 
-    const wide_served = try std.json.parseFromSlice(std.json.Value, gpa, wide.answer.raw, .{});
+    const wide_served = try std.json.parseFromSlice(std.json.Value, gpa, wide.raw, .{});
     defer wide_served.deinit();
     const narrow_served = try std.json.parseFromSlice(std.json.Value, gpa, result.raw, .{});
     defer narrow_served.deinit();
@@ -104,14 +113,17 @@ test "myIp on the key answers or raises, and myEntitlement needs a key" {
     var diagnostics: internetdata.Diagnostics = .{};
     defer diagnostics.deinit();
     const mine: ?internetdata.Lookup = rung.client.myIpWith(.{ .diagnostics = &diagnostics }) catch |err| blk: {
-        if (err != error.QuotaExceeded or diagnostics.result == null) return err;
+        if (err != error.QuotaExceeded) return err;
+        try expectSpentQuota(&diagnostics);
         break :blk null;
     };
     defer if (mine) |answer| answer.deinit();
     try rung.assertKeyReachedTheWire();
-    const answer = mine orelse diagnostics.result.?.address.*;
-    try std.testing.expect(answer.value.ip.len > 0);
-    try std.testing.expectEqual(@as(?bool, mine == null), answer.value.cap_reached);
+    if (mine) |answer| {
+        try std.testing.expect(answer.value.ip.len > 0);
+        try std.testing.expectEqual(@as(?bool, false), answer.value.cap_reached);
+        try expectBasics(answer.value, answer.raw);
+    }
 
     // A client with no key is refused by the entitlement call alone, which costs no lookup.
     const keyless = try Rung.on(gpa, staging.upstream, "", .{ .retries = 0 });
@@ -194,7 +206,7 @@ test "a batch without a key is refused once, and its bogon still answered" {
     try std.testing.expectEqual(std.http.Method.POST, rung.proxy.seen()[0].method);
 }
 
-test "the key reaches the wire, and its answer is full or raises as capped" {
+test "the key reaches the wire, and its answer is the basics or a spent quota" {
     try staging.require();
     const gpa = std.testing.allocator;
     const rung = try Rung.on(gpa, staging.upstream, staging.key(), .{});
@@ -204,33 +216,19 @@ test "the key reaches the wire, and its answer is full or raises as capped" {
     defer diagnostics.deinit();
     const outcome = try lookupKeyed(&rung.client, staging.probe, &diagnostics);
     defer outcome.deinit();
-    const result = outcome.answer;
     try std.testing.expect(rung.proxy.carriedKey());
+    // One request either way: a spent quota is never retried.
+    try std.testing.expectEqual(1, rung.proxy.seen().len);
 
-    // The organization's first lookups of the UTC day are answered in full, and
-    // the rest with the basics, which raise: which half a run sees depends on
-    // the day. The company and the abuse contact are in the full answers alone.
-    const full = !outcome.raised;
-    try std.testing.expectEqual(@as(?bool, !full), result.value.cap_reached);
-    try std.testing.expectEqual(full, result.value.is_vpn != null);
-    try std.testing.expectEqual(full, result.value.location.city != null);
-    try std.testing.expectEqual(full, result.value.asn.type != null);
-    try std.testing.expectEqual(full, result.value.company != null);
-    try std.testing.expectEqual(full, result.value.abuse != null);
-    try std.testing.expectEqual(full, std.mem.indexOf(u8, result.raw, "\"company\":") != null);
-    try std.testing.expectEqual(full, std.mem.indexOf(u8, result.raw, "\"abuse\":") != null);
-    inline for (.{ "is_bot", "is_carrier", "is_satellite", "is_ssh", "is_smtp", "is_web", "is_dns_resolver", "is_bittorrent" }) |name| {
-        try std.testing.expectEqual(full, @field(result.value, name) != null);
-    }
-    if (outcome.raised) {
-        // The raise says so on its own terms: status 200, and the answer is the basics.
-        try std.testing.expectEqual(@as(?u16, 200), diagnostics.status);
-        try std.testing.expectEqualStrings(
-            "this organization's lookups with every field are used up; this answer has the basics",
-            diagnostics.message(),
-        );
-        try std.testing.expect(!internetdata.isRetryable(error.QuotaExceeded));
-    }
+    // The free plan answers the basics on its organization's quota, so a key whose
+    // quota is spent has nothing to read, and the raise was held to its shape on
+    // the way out of `lookupKeyed`.
+    const result = switch (outcome) {
+        .answered => |answer| answer,
+        .spent => return,
+    };
+    try std.testing.expectEqual(@as(?bool, false), result.value.cap_reached);
+    try expectBasics(result.value, result.raw);
     try expectServedAsDecoded(gpa, result.raw, result.value);
 }
 
@@ -285,48 +283,65 @@ test "a free-plan key's batch of one is answered, or is its entry's raise" {
     switch (batch.get(staging.probe).?) {
         .ok => |answer| try std.testing.expectEqual(@as(?bool, false), answer.value.cap_reached),
         .failed => |failure| {
-            // Spent for the day: the entry is the raise, holding the basics.
+            // The quota is spent: the entry is the raise, a 429 carrying no answer.
             try std.testing.expectEqual(error.QuotaExceeded, failure.err);
-            try std.testing.expectEqual(@as(?u16, 200), failure.diagnostics.status);
-            const held = failure.diagnostics.result orelse return error.TestExpectedEqual;
-            try std.testing.expectEqual(@as(?bool, true), held.address.value.cap_reached);
+            try expectSpentQuota(&failure.diagnostics);
         },
     }
 }
 
-/// What a keyed lookup came to: the call's own answer, to free, or the one its
-/// `QuotaExceeded` carried in `diagnostics`, which the caller's `Diagnostics`
-/// frees. A keyed lookup past the UTC day's full answers raises; any other
-/// failure, or a raise carrying nothing, fails the test.
-const Outcome = struct {
-    answer: internetdata.Lookup,
-    raised: bool,
+/// What a keyed lookup came to: the free plan's basics, to free, or the raise of
+/// the organization's spent quota. A spent quota is a 429 with no `Retry-After`,
+/// raised as `error.QuotaExceeded` carrying no answer, and held to that shape
+/// here; any other failure fails the test.
+const Outcome = union(enum) {
+    answered: internetdata.Lookup,
+    spent,
 
     fn deinit(self: Outcome) void {
-        if (!self.raised) self.answer.deinit();
+        switch (self) {
+            .answered => |answer| answer.deinit(),
+            .spent => {},
+        }
     }
 };
 
 fn lookupKeyed(client: *internetdata.Client, address: []const u8, diagnostics: *internetdata.Diagnostics) !Outcome {
     if (client.lookupWith(address, .{ .diagnostics = diagnostics })) |answer| {
-        return .{ .answer = answer, .raised = false };
+        return .{ .answered = answer };
     } else |err| {
         if (err != error.QuotaExceeded) return err;
-        const held = diagnostics.result orelse return err;
-        return .{ .answer = held.address.*, .raised = true };
+        try expectSpentQuota(diagnostics);
+        return .spent;
     }
 }
 
-/// What the basics leave out of an address's answer, the paid members inside
-/// its shared objects included, and `company` and `abuse` whole: every one reads
-/// null, the eight flags, `asn.type` and the two objects too.
+/// A spent quota: a 429 that asked for no wait (one that did would be a rate
+/// limit, which the library retries), no answer behind it, and not retryable.
+fn expectSpentQuota(diagnostics: *const internetdata.Diagnostics) !void {
+    try std.testing.expectEqual(@as(?u16, 429), diagnostics.status);
+    try std.testing.expectEqual(@as(?u64, null), diagnostics.retry_after_s);
+    try std.testing.expect(diagnostics.result == null);
+    try std.testing.expect(!internetdata.isRetryable(error.QuotaExceeded));
+}
+
+/// What a keyless answer leaves out: the basics' paid members, and `cap_reached`,
+/// which only a key's answer carries.
 fn expectKeylessLookup(answer: internetdata.Answer, raw: []const u8) !void {
+    try expectAbsent("cap_reached", answer.cap_reached);
+    try expectBasics(answer, raw);
+}
+
+/// What the basics leave out of an address's answer, a free key's included, the
+/// paid members inside its shared objects too, and `company` and `abuse` whole:
+/// every one reads null, the eight flags, `asn.type` and the two objects too.
+fn expectBasics(answer: internetdata.Answer, raw: []const u8) !void {
     inline for (.{
-        "is_vpn",         "is_resproxy",     "is_dcproxy",    "is_mobproxy",  "is_pubproxy", "is_hosting",   "is_cdn",  "vpn",
-        "resproxy",       "dcproxy",         "mobproxy",      "pubproxy",     "hosting",     "cdn",          "carrier", "satellite",
-        "ssh",            "smtp",            "web",           "dns_resolver", "bittorrent",  "whois",        "rwhois",  "reverse_ip",
-        "hosted_domains", "cap_reached",     "bot",           "is_bot",       "is_carrier",  "is_satellite", "is_ssh",  "is_smtp",
-        "is_web",         "is_dns_resolver", "is_bittorrent", "company",      "abuse",
+        "is_vpn",  "is_resproxy", "is_dcproxy",      "is_mobproxy",   "is_ispproxy", "is_pubproxy",  "is_hosting",   "is_cdn",
+        "vpn",     "resproxy",    "dcproxy",         "mobproxy",      "ispproxy",    "pubproxy",     "hosting",      "cdn",
+        "carrier", "satellite",   "ssh",             "smtp",          "web",         "dns_resolver", "bittorrent",   "whois",
+        "rwhois",  "reverse_ip",  "hosted_domains",  "bot",           "is_bot",      "is_carrier",   "is_satellite", "is_ssh",
+        "is_smtp", "is_web",      "is_dns_resolver", "is_bittorrent", "company",     "abuse",
     }) |name| {
         try expectAbsent(name, @field(answer, name));
     }

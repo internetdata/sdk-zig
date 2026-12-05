@@ -30,10 +30,10 @@ cd "$(dirname "$0")/.."
 
 REPO_URL="https://github.com/internetdata/sdk-zig"
 # The major this suite is written against, from the release its newest check
-# needs (src/lookup.zig, 3.1.0: a keyless answer holds reverse_ip null).
+# needs (src/lookup.zig, 3.2.0: a basics answer holds is_ispproxy and ispproxy null).
 # Read by hand rather than parsed out of a manifest: the gate has to run before
 # anything is fetched or built.
-RANGE_LOW="3.1.0"
+RANGE_LOW="3.2.0"
 RANGE_HIGH="4.0.0"
 
 LOCAL_PATH="${SDK_LOCAL_PATH:-}"
