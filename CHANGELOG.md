@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.2.0 - 2026-12-05
+
+### Features
+
+- Read whether an address is an ISP proxy: is_ispproxy and ispproxy ([`e3fd740`](https://github.com/internetdata/sdk-zig/commit/e3fd740550a3727162f801475fd82431dbb8e939))
+
+### Fixes
+
+- Docs: a free key answers the basics on its quota, and examples pass a key ([`1ade34f`](https://github.com/internetdata/sdk-zig/commit/1ade34f6fe5f32579760299096981b69c0856fe7))
+
 ## 3.1.0 - 2026-12-03
 
 ### Features
