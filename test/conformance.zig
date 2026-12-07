@@ -235,6 +235,7 @@ fn shapeOf(expect: corpus.LookupExpect) corpus.Shape {
         .empty = expect.empty,
         .absent = expect.absent,
         .absentIn = expect.absentIn,
+        .presentIn = expect.presentIn,
     };
 }
 
@@ -281,6 +282,11 @@ fn expectShape(gpa: std.mem.Allocator, value: anytype, shape: corpus.Shape, body
     }
     for (shape.absentIn.map.keys(), shape.absentIn.map.values()) |object, members| {
         try corpus.expectAbsentIn(value, object, members);
+    }
+    // Each member of an object with the value the body served for it, so a
+    // decoder that read one member into another fails by name.
+    for (shape.presentIn.map.keys(), shape.presentIn.map.values()) |object, members| {
+        try corpus.expectPresentIn(value, object, members);
     }
     // Encoded again, the answer is the body it was served, so no member the
     // body holds was dropped, renamed or read as another type, at any depth, and

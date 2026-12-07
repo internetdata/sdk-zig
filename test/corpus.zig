@@ -78,15 +78,17 @@ pub const LookupCase = struct {
 };
 
 /// `objects` are present, as an object or a list, `empty` present and empty,
-/// `absent` null, and `absentIn` names the members absent inside an object
-/// that is itself present. A case whose answer is capped has `raises` instead
-/// of an answer, and its shape is `result`, read off the error's answer.
+/// `absent` null, `absentIn` names the members absent inside an object that is
+/// itself present, and `presentIn` gives each member of an object its value. A
+/// case whose answer is capped has `raises` instead of an answer, and its
+/// shape is `result`, read off the error's answer.
 pub const LookupExpect = struct {
     present: std.json.ArrayHashMap(std.json.Value) = .{},
     objects: []const []const u8 = &.{},
     empty: []const []const u8 = &.{},
     absent: []const []const u8 = &.{},
     absentIn: std.json.ArrayHashMap([]const []const u8) = .{},
+    presentIn: std.json.ArrayHashMap(std.json.ArrayHashMap(std.json.Value)) = .{},
     raises: ?Raises = null,
     result: ?Shape = null,
     httpRequests: ?usize = null,
@@ -108,6 +110,7 @@ pub const Shape = struct {
     empty: []const []const u8 = &.{},
     absent: []const []const u8 = &.{},
     absentIn: std.json.ArrayHashMap([]const []const u8) = .{},
+    presentIn: std.json.ArrayHashMap(std.json.ArrayHashMap(std.json.Value)) = .{},
 };
 
 pub const BatchCase = struct {
@@ -487,10 +490,21 @@ fn expectScalar(comptime T: type, got: T, want: std.json.Value) !void {
             .integer => |number| @as(f64, @floatFromInt(number)),
             else => want.float,
         }, got),
-        else => {
-            if (comptime T == []const u8) {
+        .pointer => |pointer| {
+            if (comptime pointer.size == .slice and pointer.child == u8) {
                 return std.testing.expectEqualStrings(want.string, got);
             }
+            if (comptime pointer.size == .slice) {
+                try std.testing.expectEqual(want.array.items.len, got.len);
+                for (want.array.items, got) |item, element| {
+                    try expectScalar(pointer.child, element, item);
+                }
+                return;
+            }
+            std.debug.print("expected a scalar, found a {s}\n", .{@typeName(T)});
+            return error.TestExpectedEqual;
+        },
+        else => {
             std.debug.print("expected a scalar, found a {s}\n", .{@typeName(T)});
             return error.TestExpectedEqual;
         },
@@ -516,6 +530,37 @@ pub fn expectAbsentIn(value: anytype, object: []const u8, names: []const []const
                 for (names) |name| {
                     std.testing.expectEqual(Member.absent, member(inner, name)) catch |err| {
                         std.debug.print("{s}.{s} must be ABSENT\n", .{ object, name });
+                        return err;
+                    };
+                }
+                return;
+            }
+        }
+    }
+    std.debug.print("{s} is not an object the client models\n", .{object});
+    return error.TestExpectedEqual;
+}
+
+/// Fails unless every member `members` holds is present inside the member of
+/// `value` called `object`, which must itself be present, with the value the
+/// corpus gives it: a scalar or a list of them.
+pub fn expectPresentIn(value: anytype, object: []const u8, members: std.json.ArrayHashMap(std.json.Value)) !void {
+    const T = @TypeOf(value);
+    inline for (comptime std.meta.fieldNames(T)) |field_name| {
+        const Field = @FieldType(T, field_name);
+        const Inner = switch (@typeInfo(Field)) {
+            .optional => |optional| optional.child,
+            else => Field,
+        };
+        if (comptime @typeInfo(Inner) == .@"struct") {
+            if (std.mem.eql(u8, field_name, object)) {
+                const inner: Inner = if (comptime Inner == Field) @field(value, field_name) else @field(value, field_name) orelse {
+                    std.debug.print("{s} is absent, so nothing inside it can be asserted\n", .{object});
+                    return error.TestExpectedEqual;
+                };
+                for (members.map.keys(), members.map.values()) |name, want| {
+                    expectPresent(inner, name, want) catch |err| {
+                        std.debug.print("{s}.{s} must be {f}\n", .{ object, name, std.json.fmt(want, .{}) });
                         return err;
                     };
                 }
