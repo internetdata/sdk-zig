@@ -878,6 +878,37 @@ test "the authorization URL is built exactly and sends nothing" {
     try std.testing.expectEqual(0, harness.stub.callCount());
 }
 
+// The library builds its own `std.http.Client`, so no stub sees a request for a base URL that is not the
+// stub's: the host is read off the transport's OAuth base, which every OAuth request joins its path to.
+test "the OAuth host is the base URL apex, and any other base URL as given, as the corpus says" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const cases = data.value.oauth.apex.cases;
+    try std.testing.expect(cases.len >= 12);
+
+    for (cases) |case| {
+        var client = try internetdata.Client.init(gpa, harness.io(), .{ .base_url = case.baseUrl });
+        defer client.deinit();
+        std.testing.expectEqualStrings(case.apex, client.transport.oauth_base_url) catch |err| {
+            std.debug.print("{s}\n", .{case.baseUrl});
+            return err;
+        };
+        const url = try client.oauth().authorizationUrl(client_id, "http://127.0.0.1:8765/cb", "c", .{});
+        defer gpa.free(url);
+        const prefix = try std.fmt.allocPrint(gpa, "{s}/oauth/authorize?", .{case.apex});
+        defer gpa.free(prefix);
+        std.testing.expect(std.mem.startsWith(u8, url, prefix)) catch |err| {
+            std.debug.print("{s}: {s}\n", .{ case.baseUrl, url });
+            return err;
+        };
+        try std.testing.expectEqualStrings(std.mem.trimEnd(u8, case.baseUrl, "/"), client.transport.base_url);
+    }
+    try std.testing.expectEqual(0, harness.stub.callCount());
+}
+
 test "an empty option is left out, and an empty or non-UTF-8 value refused" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);

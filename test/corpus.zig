@@ -235,6 +235,7 @@ pub const Visibility = struct {
 /// The `oauth` section. `deferred` holds the authorization code flow's
 /// vectors, whose form and retry cases join the main ones' loops.
 pub const Oauth = struct {
+    apex: struct { cases: []const ApexCase },
     endpoints: struct {
         metadata: Endpoint,
         deviceAuthorization: Endpoint,
@@ -280,6 +281,11 @@ pub const Oauth = struct {
         retries: []const struct { name: []const u8, args: RegisterArgs, responses: []const Served, expect: OauthExpect },
         errors: []const OauthErrorCase,
     },
+};
+
+pub const ApexCase = struct {
+    baseUrl: []const u8,
+    apex: []const u8,
 };
 
 pub const RegisterArgs = struct {

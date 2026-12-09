@@ -947,20 +947,13 @@ test "a query value is percent encoded" {
 // The authorization server is mounted on the apex, not on the API host:
 // `https://api.internetdata.io/.well-known/oauth-authorization-server` answers
 // 404 (measured 2026-11-13).
-test "the OAuth base is the apex of the API host" {
+test "the OAuth base keeps a port and path, and any host it cannot derive from" {
     const gpa = std.testing.allocator;
     const cases = [_][2][]const u8{
-        .{ "https://api.internetdata.io", "https://internetdata.io" },
-        .{ "https://api-eu.internetdata.io", "https://eu.internetdata.io" },
         .{ "https://API.internetdata.io:8443/v", "https://internetdata.io:8443/v" },
-        .{ "https://internetdata.io", "https://internetdata.io" },
-        .{ "https://eu.internetdata.io", "https://eu.internetdata.io" },
-        .{ "http://127.0.0.1:8080", "http://127.0.0.1:8080" },
         .{ "http://localhost:8080", "http://localhost:8080" },
-        .{ "https://apis.example.com", "https://apis.example.com" },
         .{ "https://api-.example.com", "https://api-.example.com" },
         .{ "https://api.", "https://api." },
-        .{ "https://gateway.example.com/api.internetdata.io", "https://gateway.example.com/api.internetdata.io" },
     };
     for (cases) |case| {
         const got = try oauthBaseUrl(gpa, case[0]);
