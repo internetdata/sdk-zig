@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.3.0 - 2026-12-11
+
+### Features
+
+- Read the domains an organization's IP ranges are listed under: ip_ranges.domains and a range's domain ([`91783d4`](https://github.com/internetdata/sdk-zig/commit/91783d425346b278e5165727c8efa975be2ae293))
+
 ## 3.2.0 - 2026-12-05
 
 ### Features
