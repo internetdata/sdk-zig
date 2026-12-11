@@ -765,16 +765,29 @@ pub const DomainBacklinks = struct {
 };
 
 pub const DomainIpRanges = struct {
-    /// The organization's domain.
+    /// The organization's domain, its main one where it has several.
     domain: []const u8,
     /// Where its home page redirects, when that is how it was reached.
     redirects_to: []const u8,
-    /// How many ranges it holds.
+    /// How many ranges it holds, across every domain in `domains`.
     total: i64,
     /// IPv4 addresses across them.
     ipv4: i64,
     /// The first 1000, IPv4 before IPv6, the largest first.
     ranges: []const DomainIpRange,
+    /// Each of the organization's domains its ranges are listed under, with
+    /// its own counts; null where the answer does not serve them.
+    domains: ?[]const DomainIpRangesDomain = null,
+};
+
+/// One of the organization's domains, with the ranges listed under it.
+pub const DomainIpRangesDomain = struct {
+    /// The domain.
+    domain: []const u8,
+    /// How many ranges are listed under it.
+    total: i64,
+    /// IPv4 addresses across them.
+    ipv4: i64,
 };
 
 pub const DomainIpRange = struct {
@@ -782,6 +795,9 @@ pub const DomainIpRange = struct {
     /// Its registry name.
     name: []const u8,
     country: []const u8,
+    /// The organization's domain the range is listed under; null where the
+    /// answer does not serve it.
+    domain: ?[]const u8 = null,
 };
 
 /// The domain in Disposable Domain.

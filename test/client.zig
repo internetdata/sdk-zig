@@ -1702,6 +1702,15 @@ const domain_ok =
     \\"links":{"total":1,"hosts":["www.iana.org"]}},"redirects":{"total":2,"domains":["example.org"]},
     \\"backlinks":{"total":7,"domains":["docs.example"]}}
 ;
+// An organization's ranges listed under two domains, one range naming neither.
+const domain_grouped_ok =
+    \\{"domain":"example.com","is_registered":true,"has_a":true,"has_aaaa":false,"has_mx":true,"has_ns":true,
+    \\"has_cname":false,"ip_ranges":{"domain":"example.com","redirects_to":"","total":3,"ipv4":768,
+    \\"domains":[{"domain":"example.com","total":2,"ipv4":512},{"domain":"example.net","total":1,"ipv4":256}],
+    \\"ranges":[{"range":"192.0.2.0/24","name":"N","country":"US","domain":"example.com"},
+    \\{"range":"198.51.100.0/24","name":"M","country":"US","domain":"example.net"},
+    \\{"range":"203.0.113.0/24","name":"O","country":"US"}]}}
+;
 const entitlement_ok =
     \\{"org_id":"o","apikey":{"id":"k","expires":null,"allowed_cidrs":[]},"plan":{"key":"max","name":"Max","tier":"max"},
     \\"usage":{"requests":1,"quota":10,"hard_limit":null,"window_start":"2026-10-01T00:00:00Z","window_end":"2026-11-01T00:00:00.5+02:00"}}
@@ -1785,6 +1794,21 @@ const wrong_answers = [_]Case{
     .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"name\":\"Co\"", .to = "\"name\":1" },
     .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"company\":{\"name\":\"Co\",\"domain\":\"co.example\",\"type\":\"business\",\"country\":\"US\"}", .to = "\"company\":[]" },
     .{ .path = "/domain/example.com", .body = domain_ok, .from = ",\"domains\":[\"docs.example\"]", .to = "" },
+    // A range's own members, which a range's new `domain` is held to as they are.
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"ranges\":[{", .to = "\"ranges\":[null,{" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"name\":\"N\",", .to = "" },
+    .{ .path = "/domain/example.com", .body = domain_ok, .from = "\"country\":\"US\"}]},", .to = "\"country\":5}]}," },
+    // The domains an organization's ranges are listed under, and the domain a range names.
+    .{ .path = "/domain/example.com", .body = domain_grouped_ok, .from = "\"country\":\"US\",\"domain\":\"example.com\"}", .to = "\"country\":\"US\",\"domain\":5}" },
+    .{ .path = "/domain/example.com", .body = domain_grouped_ok, .from = "\"domains\":[{\"domain\":\"example.com\",\"total\":2,\"ipv4\":512},{\"domain\":\"example.net\",\"total\":1,\"ipv4\":256}]", .to = "\"domains\":{}" },
+    .{ .path = "/domain/example.com", .body = domain_grouped_ok, .from = "\"domains\":[{\"domain\":\"example.com\",\"total\":2,\"ipv4\":512},{\"domain\":\"example.net\",\"total\":1,\"ipv4\":256}]", .to = "\"domains\":\"example.com\"" },
+    .{ .path = "/domain/example.com", .body = domain_grouped_ok, .from = "\"domains\":[{", .to = "\"domains\":[null,{" },
+    .{ .path = "/domain/example.com", .body = domain_grouped_ok, .from = "{\"domain\":\"example.com\",\"total\":2,", .to = "{\"total\":2," },
+    .{ .path = "/domain/example.com", .body = domain_grouped_ok, .from = "\"total\":2,\"ipv4\":512", .to = "\"ipv4\":512" },
+    .{ .path = "/domain/example.com", .body = domain_grouped_ok, .from = "\"total\":2,\"ipv4\":512", .to = "\"total\":2" },
+    .{ .path = "/domain/example.com", .body = domain_grouped_ok, .from = "{\"domain\":\"example.com\",\"total\":2,", .to = "{\"domain\":5,\"total\":2," },
+    .{ .path = "/domain/example.com", .body = domain_grouped_ok, .from = "\"total\":2,\"ipv4\":512", .to = "\"total\":\"x\",\"ipv4\":512" },
+    .{ .path = "/domain/example.com", .body = domain_grouped_ok, .from = "\"total\":2,\"ipv4\":512", .to = "\"total\":2,\"ipv4\":1.5" },
     // A seen day is `format: date`: RFC 3339's full-date, on a day that exists.
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"confidence\":\"high\",\"last_seen\":\"2026-10-20\"", .to = "\"confidence\":\"high\",\"last_seen\":\"2026-10-5\"" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"first_seen\":\"2026-10-01\"", .to = "\"first_seen\":\"tomorrow\"" },
@@ -1898,6 +1922,43 @@ test "a paid domain answer reads its hosting, co-hosted domains, home page, redi
     try std.testing.expect(unlimited.value.backlinks == null);
 }
 
+// An answer that groups an organization's domains lists each with its own counts, and a range
+// names the one it is listed under; one that does not reads both null.
+test "a domain answer's ip_ranges reads the domains its ranges are listed under" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/domain/example.com", .ok(domain_grouped_ok));
+    try harness.stub.route("/domain/example.org", .ok(domain_ok));
+    var client = try harness.client(.{});
+    defer client.deinit();
+
+    const grouped = try client.lookupDomain("example.com");
+    defer grouped.deinit();
+    const ranges = grouped.value.ip_ranges.?;
+    try std.testing.expectEqualStrings("example.com", ranges.domain);
+    try std.testing.expectEqual(3, ranges.total);
+    try std.testing.expectEqual(768, ranges.ipv4);
+    const domains = ranges.domains.?;
+    try std.testing.expectEqual(2, domains.len);
+    try std.testing.expectEqualStrings("example.com", domains[0].domain);
+    try std.testing.expectEqual(2, domains[0].total);
+    try std.testing.expectEqual(512, domains[0].ipv4);
+    try std.testing.expectEqualStrings("example.net", domains[1].domain);
+    try std.testing.expectEqual(1, domains[1].total);
+    try std.testing.expectEqual(256, domains[1].ipv4);
+    try std.testing.expectEqual(3, ranges.ranges.len);
+    try std.testing.expectEqualStrings("example.com", ranges.ranges[0].domain.?);
+    try std.testing.expectEqualStrings("example.net", ranges.ranges[1].domain.?);
+    try std.testing.expect(ranges.ranges[2].domain == null);
+
+    // An answer without either leaves both null, never an empty list or "".
+    const plain = try client.lookupDomain("example.org");
+    defer plain.deinit();
+    try std.testing.expect(plain.value.ip_ranges.?.domains == null);
+    try std.testing.expect(plain.value.ip_ranges.?.ranges[0].domain == null);
+}
+
 test "a paid answer reads reverse_ip, reverse_asn, reverse_ns, reverse_mx and a domain's company, beside the deprecated members" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
@@ -1959,6 +2020,18 @@ test "a lookup answer with a member of the wrong type or missing, or a malformed
                 std.debug.print("{s} refused its well-formed answer: {s} {s}\n", .{ path, @errorName(err), diag.message() });
                 return err;
             }
+        }
+    }
+    {
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        try harness.stub.route("/domain/example.com", .{ .body = domain_grouped_ok });
+        var client = try harness.client(.{ .retries = 0, .cache = null });
+        defer client.deinit();
+        var diag: internetdata.Diagnostics = .{};
+        if (lookupCall(&client, "/domain/example.com", &diag)) |err| {
+            std.debug.print("the grouped domain answer was refused: {s} {s}\n", .{ @errorName(err), diag.message() });
+            return err;
         }
     }
     var failures: usize = 0;

@@ -59,7 +59,7 @@ for schema in (
     "DnsMxRecord", "DnsNsRecord", "DnsCnameRecord", "DomainHost", "CohostedDomains", "DomainIpRanges",
     "DomainIpRange", "DisposableDetail", "DomainWeb", "DomainWebLinks", "DomainRedirects", "DomainBacklinks",
     "BotDetail", "UserAgentVerdict", "ReverseIp", "ReverseAsn", "DomainReverseIp", "DomainReverseNs",
-    "DomainReverseMx", "DomainCompany", "IspproxyDetail",
+    "DomainReverseMx", "DomainCompany", "IspproxyDetail", "DomainIpRangesDomain",
 ):
     PAIRS[schema] = (schema, "src/lookup.zig")
 for schema in ("Entitlement", "EntitlementApikey", "EntitlementPlan", "EntitlementUsage"):

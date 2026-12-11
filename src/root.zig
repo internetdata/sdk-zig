@@ -79,6 +79,7 @@ pub const DomainDns = @import("lookup.zig").DomainDns;
 pub const DomainHost = @import("lookup.zig").DomainHost;
 pub const DomainIpRange = @import("lookup.zig").DomainIpRange;
 pub const DomainIpRanges = @import("lookup.zig").DomainIpRanges;
+pub const DomainIpRangesDomain = @import("lookup.zig").DomainIpRangesDomain;
 pub const DomainLookup = @import("lookup.zig").DomainLookup;
 pub const DomainRedirects = @import("lookup.zig").DomainRedirects;
 pub const DomainReverseIp = @import("lookup.zig").DomainReverseIp;
