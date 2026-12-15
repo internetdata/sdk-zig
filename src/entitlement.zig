@@ -51,7 +51,7 @@ pub const EntitlementUsage = struct {
     /// What the plan includes. Zero on a plan that includes none.
     quota: i64,
     /// Where the plan's answers stop: past it, a key is refused with a 429
-    /// without `Retry-After`. On the free plan it is the quota. Null means
+    /// without `Retry-After`. On a free key it is the quota. Null means
     /// NEVER, which is the normal state of a paid plan with no overage cap and
     /// is not the same as zero. Above the quota and below this, requests are
     /// served and billed as overage.

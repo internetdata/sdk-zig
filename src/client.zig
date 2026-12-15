@@ -39,9 +39,10 @@ pub const Options = struct {
     /// Your API key: create a free one in the console at
     /// https://app.internetdata.io. A free key answers the basics on its
     /// organization's quota, and past the quota each lookup fails with
-    /// `error.QuotaExceeded` until the quota resets. The Data plan answers every
-    /// field, `company` and `abuse` among them. A batch needs a key on a paid
-    /// plan, and the database calls one carrying the `db.download` scope.
+    /// `error.QuotaExceeded` until the quota resets. A paid plan answers more,
+    /// `company` and `abuse` among them, at the volume you need
+    /// (https://internetdata.io/pricing). A batch needs a key on a paid plan, and
+    /// the database calls one carrying the `db.download` scope.
     /// `oauth()` never sends the key. The blanks around it are dropped.
     api_key: ?[]const u8 = null,
     /// Without a trailing slash, or with any number of them. `oauth()` goes to
@@ -482,7 +483,7 @@ pub const Client = struct {
     ///
     /// Usage counts against the organization's quota, from `window_start` to
     /// `window_end`, and it is the same number a lookup is gated on.
-    /// `hard_limit` is where answers stop (on the free plan, the quota); null
+    /// `hard_limit` is where answers stop (on a free key, the quota); null
     /// means never, the normal state of a paid plan with no overage cap, which
     /// is not the same as zero.
     ///
@@ -520,7 +521,7 @@ pub const Client = struct {
     /// value, so one bad entry cannot lose the rest of the answers: the API
     /// reports a per-entry failure with the status the single lookup would have
     /// answered, and a chunk that fails as a whole marks every address in it.
-    /// The batch endpoint needs a paid plan: a free-plan key's request of two or
+    /// The batch endpoint needs a paid plan: a free key's request of two or
     /// more fails with `BadRequest` (HTTP 402). A request of one address is
     /// answered as its lookup would be. An address the quota did not cover is
     /// that entry's `error.QuotaExceeded`, a 429 the API puts in the batch's

@@ -5,10 +5,10 @@
 //! Start with `Client.init` and `Client.lookup`, with a free API key from the
 //! console at https://app.internetdata.io: it answers the basics on its
 //! organization's quota, and past the quota each lookup fails with
-//! `error.QuotaExceeded` until the quota resets. The Data plan answers every
-//! field. A batch needs a paid plan, and `Client.database()` a key carrying the
-//! `db.download` scope. `Client.oauth()` signs a person in, and never needs a
-//! key.
+//! `error.QuotaExceeded` until the quota resets. A paid plan answers more, at
+//! the volume you need (https://internetdata.io/pricing). A batch needs a paid
+//! plan, and `Client.database()` a key carrying the `db.download` scope.
+//! `Client.oauth()` signs a person in, and never needs a key.
 //!
 //! ```
 //! var threaded: std.Io.Threaded = .init(gpa, .{});

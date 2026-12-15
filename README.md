@@ -24,7 +24,7 @@ Requires Zig **0.16.0**, **0.17.0** or **0.17.1**. Zig is pre-1.0 and its standa
 
 ## Usage
 
-**Start with a free API key**, no card needed: create one in the [console](https://app.internetdata.io) and pass it in. A free key answers the basics on its organization's quota: the Tor, relay and anycast flags, the hostname, `location` to the country and `asn` without its `type`, an AS's registry row, and a domain's registration and record-type flags. Past the quota, each lookup fails with `error.QuotaExceeded` until the quota resets. The Data plan answers every field, the company and its abuse contact, the VPN and proxy flags, the city, WHOIS, the services and a domain's records among them, at the volume you need ([pricing](https://internetdata.io/pricing)). `company` and `abuse` read `null` on a free key.
+**Start with a free API key**, no card needed: create one in the [console](https://app.internetdata.io) and pass it in. A free key answers the basics on its organization's quota: the Tor, relay and anycast flags, the hostname, `location` to the country and `asn` without its `type`, an AS's registry row, and a domain's registration and record-type flags. Past the quota, each lookup fails with `error.QuotaExceeded` until the quota resets. A paid plan answers more, the company and its abuse contact, the VPN and proxy flags, the city, WHOIS, the services and a domain's records among them, at the volume you need ([pricing](https://internetdata.io/pricing)). `company` and `abuse` read `null` on a free key.
 
 ```zig
 const std = @import("std");
@@ -61,21 +61,21 @@ defer client.deinit();
 
 Everything the client hands back is allocated with the allocator you gave `init`, and is yours to free. A `Lookup` and a `Batch` each carry a `deinit`, the catalog calls return a `std.json.Parsed` that owns its arena, and `downloadUrl` and `downloadBytes` return slices. The test suite runs under `std.testing.allocator`, so a leak fails the build.
 
-### The Data plan's fields
+### A paid plan's fields
 
-The Data plan answers every field: `is_vpn`, `is_hosting`, `is_cdn`, the five proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent` as well, the detail behind each flag (`bot` names whose bot is behind `is_bot`, what it does and whether its operator vouches for the address), the rest of `location` and `asn`, `company` and `abuse`, `whois`, `rwhois` and `reverse_ip`, and `user_agent`, when a lookup sends the user agent of the request you are deciding on (below):
+A paid plan answers more, each member on a plan that includes it: `is_vpn`, `is_hosting`, `is_cdn`, the five proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent` as well, the detail behind each flag (`bot` names whose bot is behind `is_bot`, what it does and whether its operator vouches for the address), the rest of `location` and `asn`, `company` and `abuse`, `whois`, `rwhois` and `reverse_ip`, and `user_agent`, when a lookup sends the user agent of the request you are deciding on (below):
 
 ```zig
 const result = try client.lookup("146.70.116.130");
 defer result.deinit();
 
-std.debug.print("{}\n", .{result.value.is_vpn orelse false});    // true, on the Data plan
-std.debug.print("{s}\n", .{result.value.vpn.?.provider_name.?}); // Mullvad, on the Data plan
-std.debug.print("{s}\n", .{result.value.location.city.?});       // Vienna, on the Data plan
-std.debug.print("{s}\n", .{result.value.company.?.name});        // who uses the address, on the Data plan
+std.debug.print("{}\n", .{result.value.is_vpn orelse false});    // true, on a paid plan
+std.debug.print("{s}\n", .{result.value.vpn.?.provider_name.?}); // Mullvad, on a paid plan
+std.debug.print("{s}\n", .{result.value.location.city.?});       // Vienna, on a paid plan
+std.debug.print("{s}\n", .{result.value.company.?.name});        // who uses the address, on a paid plan that includes it
 ```
 
-`is_ispproxy` and `ispproxy` are Data plan members too: an ISP proxy, a proxy server in a datacenter on address space an internet service provider registers or announces, so you can treat it apart from a datacenter proxy. `ispproxy` names the `provider`, the `first_seen` and `last_seen` days and a `confidence` of `high`, `medium` or `low`.
+`is_ispproxy` and `ispproxy` are paid members too: an ISP proxy, a proxy server in a datacenter on address space an internet service provider registers or announces, so you can treat it apart from a datacenter proxy. `ispproxy` names the `provider`, the `first_seen` and `last_seen` days and a `confidence` of `high`, `medium` or `low`.
 
 The API answers a key past its organization's quota with a `429`, which the call raises as `error.QuotaExceeded`: it lasts until the quota resets, so the library never retries it. An answer whose `cap_reached` is true (none is today) is not handed back as an answer either: the call fails with `error.QuotaExceeded`, status 200, and the answer is in `diagnostics.result`. Pass a `Diagnostics` and catch it:
 
@@ -103,7 +103,7 @@ The blanks around a key, a file's trailing newline among them, are dropped, and 
 
 ### The visitor's user agent
 
-Pass the `User-Agent` header of the request you are deciding on, and with every field (the Data plan) the answer carries `user_agent`: the agent it names, what kind of client that is, and whether the address bears it out (`verified`, `spoofed`, `unverifiable` or `not_bot`):
+Pass the `User-Agent` header of the request you are deciding on, and on a paid plan that includes it the answer carries `user_agent`: the agent it names, what kind of client that is, and whether the address bears it out (`verified`, `spoofed`, `unverifiable` or `not_bot`):
 
 ```zig
 const result = try client.lookupWith("66.249.66.1", .{ .user_agent = request_user_agent });
@@ -139,7 +139,7 @@ defer domain.deinit();
 std.debug.print("{}\n", .{domain.value.has_mx});
 ```
 
-A free key answers an AS's registry row, and a domain's registration and record-type flags; the Data plan adds an AS's Whois record, the prefixes it announces with their RPKI status, its rank, Tier 1 flag, upstreams, peers and downstreams and the domains it hosts (`reverse_asn`), and a domain's DNS records, the network announcing each of its addresses, the other domains on its first IPv4 address (`reverse_ip`), the domains that use it as their nameserver (`reverse_ns`) or their mail server (`reverse_mx`), its `company`, its organization's IP ranges (`ip_ranges`, with the domains they are listed under in `domains` where the answer groups several), whether it's a disposable email domain, what its home page says and links to, and the domains whose home page redirects or links to it. Neither is cached or batched. `lookupAsnWith` and `lookupDomainWith` take a call's own options. `lookup` takes an IP address alone, and fails anything else with `BadRequest` before sending it. `hosted_domains` on an address and an AS and `cohosted_domains` on a domain are deprecated: each is served as the same object as `reverse_ip` (an address and a domain) or `reverse_asn` (an AS) and stays until the next major release.
+A free key answers an AS's registry row, and a domain's registration and record-type flags; a paid plan adds more, each on a plan that includes it: an AS's Whois record, the prefixes it announces with their RPKI status, its rank, Tier 1 flag, upstreams, peers and downstreams and the domains it hosts (`reverse_asn`), and a domain's DNS records, the network announcing each of its addresses, the other domains on its first IPv4 address (`reverse_ip`), the domains that use it as their nameserver (`reverse_ns`) or their mail server (`reverse_mx`), its `company`, its organization's IP ranges (`ip_ranges`, with the domains they are listed under in `domains` where the answer groups several), whether it's a disposable email domain, what its home page says and links to, and the domains whose home page redirects or links to it. Neither is cached or batched. `lookupAsnWith` and `lookupDomainWith` take a call's own options. `lookup` takes an IP address alone, and fails anything else with `BadRequest` before sending it. `hosted_domains` on an address and an AS and `cohosted_domains` on a domain are deprecated: each is served as the same object as `reverse_ip` (an address and a domain) or `reverse_asn` (an AS) and stays until the next major release.
 
 ### Your own address
 
@@ -158,12 +158,12 @@ Same answer `lookup` would give for that address, and the same count against you
 const acct = try client.myEntitlement();
 defer acct.deinit();
 
-std.debug.print("{s}\n", .{acct.value.plan.key});        // data_4
-std.debug.print("{s}\n", .{acct.value.plan.name});       // Data, the name to show
+std.debug.print("{s}\n", .{acct.value.plan.key});        // your plan's key, one per quota
+std.debug.print("{s}\n", .{acct.value.plan.name});       // your plan's name, the one to show
 std.debug.print("{d}\n", .{acct.value.usage.requests});  // 580
 ```
 
-Usage counts against your organization's quota, from `window_start` to `window_end`: the same number a lookup is gated on. `hard_limit` is where answers stop (on the free plan, the quota); `null` means never, the normal state of a paid plan with no overage cap, which is not the same as zero.
+Usage counts against your organization's quota, from `window_start` to `window_end`: the same number a lookup is gated on. `hard_limit` is where answers stop (on a free key, the quota); `null` means never, the normal state of a paid plan with no overage cap, which is not the same as zero.
 
 Both are yours to free, like everything else the client hands back. `myIpWith` and `myEntitlementWith` take this call's own retry budget and a `Diagnostics`.
 
@@ -444,7 +444,7 @@ Each redirect URI must be https on a public host name, or http on a loopback add
 
 ### Absent is not false
 
-The basics, which a free key gets, leave out `is_vpn`, `is_hosting`, `is_cdn`, the five proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, the detail behind every flag but Tor's and relay's (`bot` among it), `whois`, `rwhois` and `reverse_ip` (and its deprecated twin `hosted_domains`), `company` and `abuse`, and the rest of `location` and `asn`, `asn.type` among it. Every one of them reads `null` when the answer leaves it out, never `false`, `""` or an empty object, and a member the API does serve as `false` is `false`. `cap_reached` is false on every answer: a key past its organization's quota, or a paid key's overage cap, is refused with a `429` rather than answered, and the member stays for the clients that read it; a lookup that reads a true one raises `error.QuotaExceeded` (above). `user_agent` is there only when the lookup sent one, with every field. `null` means "not in your plan", not "checked, and no".
+The basics, which a free key gets, leave out `is_vpn`, `is_hosting`, `is_cdn`, the five proxy flags, `is_bot`, `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, the detail behind every flag but Tor's and relay's (`bot` among it), `whois`, `rwhois` and `reverse_ip` (and its deprecated twin `hosted_domains`), `company` and `abuse`, and the rest of `location` and `asn`, `asn.type` among it. Every one of them reads `null` when the answer leaves it out, never `false`, `""` or an empty object, and a member the API does serve as `false` is `false`. `cap_reached` is false on every answer: a key past its organization's quota, or a paid key's overage cap, is refused with a `429` rather than answered, and the member stays for the clients that read it; a lookup that reads a true one raises `error.QuotaExceeded` (above). `user_agent` is there only when the lookup sent one, on a paid plan that includes it. `null` means "not in your plan", not "checked, and no".
 
 ```zig
 const vpn = result.value.is_vpn orelse false;    // when you only want the flag
