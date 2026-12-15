@@ -84,15 +84,15 @@ pub const CallOptions = struct {
     /// `BUILD_GONE` in `diagnostics`.
     build: ?[]const u8 = null,
     /// The `User-Agent` header of the request you are deciding on, sent as
-    /// `user_agent`. With every field, on the Data plan, the answer
-    /// then carries `user_agent`: the agent it names, and whether the address
-    /// bears that out. Read by `lookupWith` and `myIpWith`; `lookupAsnWith`,
-    /// `lookupDomainWith` and `myEntitlementWith` refuse one with
-    /// `error.BadRequest` before anything is sent. Empty is none; a longer one
-    /// than the API reads (1024 bytes) is still sent, and the API reads its
-    /// start. A lookup's answer is cached and shared on the address and this
-    /// agent together, apart from the address's plain answer and from another
-    /// agent's. A bogon is answered locally and carries none.
+    /// `user_agent`. On a paid plan that includes it, the answer then carries
+    /// `user_agent`: the agent it names, and whether the address bears that out.
+    /// Read by `lookupWith` and `myIpWith`; `lookupAsnWith`, `lookupDomainWith`
+    /// and `myEntitlementWith` refuse one with `error.BadRequest` before
+    /// anything is sent. Empty is none; a longer one than the API reads (1024
+    /// bytes) is still sent, and the API reads its start. A lookup's answer is
+    /// cached and shared on the address and this agent together, apart from the
+    /// address's plain answer and from another agent's. A bogon is answered
+    /// locally and carries none.
     user_agent: ?[]const u8 = null,
 };
 

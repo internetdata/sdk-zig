@@ -32,8 +32,8 @@ pub const EntitlementApikey = struct {
 pub const EntitlementPlan = struct {
     /// The plan the organization is on, as an identifier that is never renamed
     /// or reused: `free` for the free plan, or a paid plan's key. Compare
-    /// against it, and show `name`. The Data plan is a key per quota
-    /// (`data_1`, `data_2` and on), each named Data.
+    /// against it, and show `name`. A paid plan is a key per quota, every
+    /// quota's key carrying its plan's `name`.
     key: []const u8,
     /// The plan's name as the site and console show it: `Free` for the free
     /// plan. Show this rather than a name built from `key`.

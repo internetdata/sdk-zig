@@ -113,8 +113,8 @@ pub const Answer = struct {
     /// until the next major version.
     hosted_domains: ?HostedDomains = null,
     /// The agent the `user_agent` sent with the lookup names, and whether the
-    /// address bears it out; on a paid plan, and
-    /// only when one was sent. A bogon is answered locally and never carries one.
+    /// address bears it out; on a paid plan that includes it, and only when one was
+    /// sent. A bogon is answered locally and never carries one.
     user_agent: ?UserAgentVerdict = null,
     /// On every answer, false: a key past its organization's quota, or a paid
     /// key's overage cap, is refused with a 429 rather than answered, and the
