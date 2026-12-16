@@ -2,6 +2,20 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.4.0 - 2026-12-16
+
+### Features
+
+- Read IP Place: is_place and place, its point null where unknown ([`88696a3`](https://github.com/internetdata/sdk-zig/commit/88696a349469b7c7ac798c2ba30699d48ff6f7cc))
+
+### Fixes
+
+- Capped answer: the message says the organization's quota is used up ([`61797c8`](https://github.com/internetdata/sdk-zig/commit/61797c8a1c46f0aace137b9e793bb292b3f63981))
+- Spec 2026.12.16: IP Place's is_place and place ([`9842738`](https://github.com/internetdata/sdk-zig/commit/9842738c0ef776ed7cf86b264558318080674b6b))
+- Spec 2026.12.14.2: what a paid plan answers, with no plan named ([`6f63d61`](https://github.com/internetdata/sdk-zig/commit/6f63d61a6866bfe0f9af80d97bcc89e6040238d1))
+- Spec 2026.12.14: an ISP proxy's medium confidence, reworded ([`145be85`](https://github.com/internetdata/sdk-zig/commit/145be85d5cd77fdd325728a2be404c04a45c62b9))
+- Spec 2026.12.12.2: two response examples follow what the API answers ([`c53d09c`](https://github.com/internetdata/sdk-zig/commit/c53d09c3303ad508ed08cde20cbe8ac41bd7e579))
+
 ## 3.3.0 - 2026-12-11
 
 ### Features
