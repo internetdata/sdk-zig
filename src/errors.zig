@@ -102,7 +102,7 @@ pub fn classify(status: u16, retry_after_present: bool) Error {
 }
 
 /// What `error.QuotaExceeded` says of an answer whose `cap_reached` is true.
-pub const capped_message = "this organization's lookups with every field are used up; this answer has the basics";
+pub const capped_message = "this organization's quota is used up; this answer has the basics";
 
 /// What the API said, alongside the error value itself.
 ///
