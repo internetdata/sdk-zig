@@ -1734,6 +1734,14 @@ const wrong_answers = [_]Case{
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"ispproxy\":\"x\"," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"ispproxy\":{\"provider\":1}," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"ispproxy\":{\"confidence\":1}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"is_vpn\":true", .to = "\"is_vpn\":true,\"is_place\":\"true\"" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":\"x\"," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"category\":1}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"iata\":1}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"latitude\":\"51.4775\"}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"longitude\":\"x\"}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"latitude\":true}," },
+    .{ .path = "/myip", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"longitude\":[]}," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "[\"http\"]", .to = "[null]" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"hostname\":\"h\",", .to = "" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"is_tor\":false,", .to = "" },
@@ -2137,6 +2145,105 @@ test "an ISP proxy answer reads its own row with no counts, a new confidence as 
     try std.testing.expect(bogon.value.ispproxy != null);
     try std.testing.expect(bogon.value.ispproxy.?.provider == null);
     try std.testing.expectEqual(4, harness.stub.callCount());
+}
+
+test "a place answer reads its row, a null point as null and a number as a float, and a bogon and the basics carry the right shape" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/1.1.1.1", .{ .body = try lookupBody(harness, "1.1.1.1",
+        \\"is_place":true,"place":{"category":"airport","name":"Heathrow Airport","brand":"Heathrow Airport Holdings",
+        \\"latitude":51.4775,"longitude":-0.46139,"city":"West Drayton","country":"GB","iata":"LHR","confidence":"medium"}
+    ) });
+    try harness.stub.route("/8.8.8.8", .{ .body = try lookupBody(harness, "8.8.8.8",
+        \\"is_place":true,"place":{"category":"university","name":"PSI","latitude":null,"longitude":null,"iata":"",
+        \\"confidence":"certain"}
+    ) });
+    try harness.stub.route("/9.9.9.9", .{ .body = try lookupBody(harness, "9.9.9.9",
+        \\"is_place":true,"place":{"latitude":0,"longitude":0}
+    ) });
+    try harness.stub.route("/7.7.7.7", .{ .body = try lookupBody(harness, "7.7.7.7", "\"is_place\":false,\"place\":{}") });
+    try harness.stub.route("/4.4.4.4", .{ .body = try lookupBody(harness, "4.4.4.4", "") });
+    var client = try harness.client(.{ .retries = 0, .cache = null });
+    defer client.deinit();
+
+    const airport = try client.lookup("1.1.1.1");
+    defer airport.deinit();
+    try std.testing.expectEqual(@as(?bool, true), airport.value.is_place);
+    const row = airport.value.place.?;
+    try std.testing.expectEqualStrings("airport", row.category.?);
+    try std.testing.expectEqualStrings("Heathrow Airport", row.name.?);
+    try std.testing.expectEqualStrings("Heathrow Airport Holdings", row.brand.?);
+    try std.testing.expectEqualStrings("West Drayton", row.city.?);
+    try std.testing.expectEqualStrings("GB", row.country.?);
+    try std.testing.expectEqualStrings("LHR", row.iata.?);
+    try std.testing.expectEqualStrings("medium", row.confidence.?);
+    try std.testing.expectEqual(@as(?f64, 51.4775), row.latitude);
+    try std.testing.expectEqual(@as(?f64, -0.46139), row.longitude);
+
+    // A point the place's own is not known for is null, and a value added later is read as served.
+    const unknown = try client.lookup("8.8.8.8");
+    defer unknown.deinit();
+    const unplaced = unknown.value.place.?;
+    try std.testing.expect(unplaced.latitude == null);
+    try std.testing.expect(unplaced.longitude == null);
+    try std.testing.expectEqualStrings("PSI", unplaced.name.?);
+    try std.testing.expectEqualStrings("certain", unplaced.confidence.?);
+
+    // 0 is a point, which null is not.
+    const equator = try client.lookup("9.9.9.9");
+    defer equator.deinit();
+    try std.testing.expectEqual(@as(?f64, 0), equator.value.place.?.latitude);
+    try std.testing.expectEqual(@as(?f64, 0), equator.value.place.?.longitude);
+
+    const flagless = try client.lookup("7.7.7.7");
+    defer flagless.deinit();
+    try std.testing.expectEqual(@as(?bool, false), flagless.value.is_place);
+    try std.testing.expect(flagless.value.place != null);
+    try std.testing.expect(flagless.value.place.?.category == null);
+
+    // The basics leave both out, which reads null, never false or empty.
+    const basics = try client.lookup("4.4.4.4");
+    defer basics.deinit();
+    try std.testing.expectEqual(@as(?bool, null), basics.value.is_place);
+    try std.testing.expect(basics.value.place == null);
+
+    // A bogon is answered here in the widest shape, which carries both.
+    const bogon = try client.lookup("10.0.0.1");
+    defer bogon.deinit();
+    try std.testing.expectEqual(@as(?bool, false), bogon.value.is_place);
+    try std.testing.expect(bogon.value.place != null);
+    try std.testing.expect(bogon.value.place.?.category == null);
+    try std.testing.expect(bogon.value.place.?.latitude == null);
+    try std.testing.expectEqual(5, harness.stub.callCount());
+}
+
+test "a batch entry reads a place with a null point or a number, and one with a point of the wrong type fails that address alone" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const body = try harness.stub.printed("{{\"results\":{{\"1.1.1.1\":{s},\"8.8.8.8\":{s},\"9.9.9.9\":{s}}}}}", .{
+        try lookupBody(harness, "1.1.1.1", "\"is_place\":true,\"place\":{\"category\":\"hotel\",\"latitude\":null,\"longitude\":null}"),
+        try lookupBody(harness, "8.8.8.8", "\"is_place\":true,\"place\":{\"category\":\"hotel\",\"latitude\":51.4775,\"longitude\":-0.46139}"),
+        try lookupBody(harness, "9.9.9.9", "\"is_place\":true,\"place\":{\"latitude\":\"x\"}"),
+    });
+    try harness.stub.route("/batch", .{ .body = body, .verbatim = true });
+    var client = try harness.client(.{ .retries = 2 });
+    defer client.deinit();
+    var batch = try client.lookupBatch(&.{ "1.1.1.1", "8.8.8.8", "9.9.9.9" }, .{});
+    defer batch.deinit();
+
+    const unknown = batch.get("1.1.1.1").?.ok.value.place.?;
+    try std.testing.expect(unknown.latitude == null and unknown.longitude == null);
+    try std.testing.expectEqualStrings("hotel", unknown.category.?);
+    try std.testing.expectEqual(@as(?f64, 51.4775), batch.get("8.8.8.8").?.ok.value.place.?.latitude);
+    switch (batch.get("9.9.9.9").?) {
+        .ok => return error.TestUnexpectedResult,
+        .failed => |failure| {
+            try std.testing.expectEqual(error.ServerError, failure.err);
+            try std.testing.expectEqual(@as(?u16, 200), failure.diagnostics.status);
+        },
+    }
 }
 
 test "an answer of the basics, without the eight paid flags, asn.type, company and abuse, reads them null in a lookup, myIp and every batch entry" {

@@ -33,6 +33,11 @@ fn examples(gpa: std.mem.Allocator, key: []const u8) !void {
     std.debug.print("{s}\n", .{paid.value.vpn.?.provider_name.?});
     std.debug.print("{s}\n", .{paid.value.location.city.?});
     std.debug.print("{s}\n", .{paid.value.company.?.name});
+    if (paid.value.place) |place| {
+        if (place.latitude) |latitude| {
+            std.debug.print("{s}: {d}\n", .{ place.name.?, latitude });
+        }
+    }
 
     const network = try client.lookupAsn(9009);
     defer network.deinit();
@@ -188,7 +193,7 @@ fn catchCapped(client: *internetdata.Client) !void {
 
     const result = client.lookupWith("146.70.116.130", .{ .diagnostics = &diagnostics }) catch |err| switch (err) {
         error.QuotaExceeded => {
-            // This organization's lookups with every field are used up. With a capped
+            // This organization's quota is used up. With a capped
             // answer (status 200) the basics are in `result`; a 429 (a keyless day
             // spent) carries none.
             if (diagnostics.result) |capped| {

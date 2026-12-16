@@ -341,7 +341,7 @@ fn expectBasics(answer: internetdata.Answer, raw: []const u8) !void {
         "vpn",     "resproxy",    "dcproxy",         "mobproxy",      "ispproxy",    "pubproxy",     "hosting",      "cdn",
         "carrier", "satellite",   "ssh",             "smtp",          "web",         "dns_resolver", "bittorrent",   "whois",
         "rwhois",  "reverse_ip",  "hosted_domains",  "bot",           "is_bot",      "is_carrier",   "is_satellite", "is_ssh",
-        "is_smtp", "is_web",      "is_dns_resolver", "is_bittorrent", "company",     "abuse",
+        "is_smtp", "is_web",      "is_dns_resolver", "is_bittorrent", "company",     "abuse",        "is_place",     "place",
     }) |name| {
         try expectAbsent(name, @field(answer, name));
     }

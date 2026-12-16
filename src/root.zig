@@ -91,6 +91,7 @@ pub const HostedDomains = @import("lookup.zig").HostedDomains;
 pub const IspproxyDetail = @import("lookup.zig").IspproxyDetail;
 pub const Location = @import("lookup.zig").Location;
 pub const Lookup = @import("lookup.zig").Lookup;
+pub const PlaceDetail = @import("lookup.zig").PlaceDetail;
 pub const ProxyDetail = @import("lookup.zig").ProxyDetail;
 pub const PubproxyDetail = @import("lookup.zig").PubproxyDetail;
 pub const ReverseAsn = @import("lookup.zig").ReverseAsn;

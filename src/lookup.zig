@@ -71,6 +71,9 @@ pub const Answer = struct {
     is_dns_resolver: ?bool = null,
     /// BitTorrent IP: a BitTorrent client was seen here in the last 90 days. On a paid plan.
     is_bittorrent: ?bool = null,
+    /// IP Place: the address's range serves a place, such as an airport, a hotel or
+    /// a campus. On a paid plan.
+    is_place: ?bool = null,
     vpn: ?ClassDetail = null,
     tor: ClassDetail,
     relay: ClassDetail,
@@ -93,6 +96,8 @@ pub const Answer = struct {
     web: ?[]const WebDetail = null,
     dns_resolver: ?DnsResolverDetail = null,
     bittorrent: ?BitTorrentDetail = null,
+    /// IP Place's row; empty when `is_place` is false. On a paid plan that includes it.
+    place: ?PlaceDetail = null,
     location: Location,
     asn: Asn,
     /// Who uses the address, on a paid plan; null
@@ -309,6 +314,31 @@ pub const BitTorrentDetail = struct {
     indexer: ?bool = null,
     /// The two-letter codes its clients name themselves by.
     clients: ?[]const []const u8 = null,
+};
+
+/// IP Place: the place the address's range serves.
+pub const PlaceDetail = struct {
+    /// The kind of place, such as `airport`, `hotel`, `stadium` or `university`; the
+    /// categories grow over time.
+    category: ?[]const u8 = null,
+    /// The place's name, empty where it is not known or the place moves.
+    name: ?[]const u8 = null,
+    /// The brand or chain the place belongs to, empty where none is known.
+    brand: ?[]const u8 = null,
+    /// The place's own latitude and longitude, null where the place's point is not
+    /// known and where the plan does not include them: null is no point, never 0.
+    latitude: ?f64 = null,
+    longitude: ?f64 = null,
+    /// The place's city, or the range's where the place's is not known.
+    city: ?[]const u8 = null,
+    /// ISO 3166 country code of the place, or of the range where the place's is not known.
+    country: ?[]const u8 = null,
+    /// An airport's three-letter IATA code, empty for any other place.
+    iata: ?[]const u8 = null,
+    /// `high` where the range serves the place named, `medium` where it may serve
+    /// any of an operator's sites. A string, so a value added later does not fail
+    /// the answer.
+    confidence: ?[]const u8 = null,
 };
 
 /// Where the address is. The country members are on every plan, an empty string
@@ -893,6 +923,7 @@ pub fn bogonLookup(gpa: Allocator, ip: []const u8) Allocator.Error!Lookup {
         .is_web = false,
         .is_dns_resolver = false,
         .is_bittorrent = false,
+        .is_place = false,
         .vpn = .{},
         .tor = .{},
         .relay = .{},
@@ -911,6 +942,7 @@ pub fn bogonLookup(gpa: Allocator, ip: []const u8) Allocator.Error!Lookup {
         .web = &.{},
         .dns_resolver = .{},
         .bittorrent = .{},
+        .place = .{},
         .location = .empty,
         .asn = .empty,
         .company = .empty,
