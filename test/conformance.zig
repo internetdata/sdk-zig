@@ -112,14 +112,7 @@ test "a bogon is answered locally in the widest shape" {
     defer gpa.free(encoded);
     const answered = try std.json.parseFromSlice(std.json.Value, gpa, encoded, .{});
     defer answered.deinit();
-    // `flagsFalse`, `emptyObjects` and `emptyLists` name members `answer` may not repeat.
-    var named_apart: usize = 0;
-    inline for (.{ want.flagsFalse, want.emptyObjects, want.emptyLists }) |names| {
-        for (names) |name| {
-            if (!want.answer.object.contains(name)) named_apart += 1;
-        }
-    }
-    try std.testing.expectEqual(want.answer.object.count() + named_apart + 1, answered.value.object.count());
+    try std.testing.expectEqual(want.answer.object.count() + 1, answered.value.object.count());
     try std.testing.expectEqualStrings("10.0.0.1", answered.value.object.get("ip").?.string);
     var members = want.answer.object.iterator();
     while (members.next()) |entry| {
