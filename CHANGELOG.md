@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.4.1 - 2026-12-18
+
+### Fixes
+
+- Refuse a string member served as an array of byte values ([`c75f29a`](https://github.com/internetdata/sdk-zig/commit/c75f29ae21e6dd56b32adcf9262c2f8da135a800))
+- Fail at once on an answer in an encoding the request did not offer ([`7b8f30b`](https://github.com/internetdata/sdk-zig/commit/7b8f30bc1fd799b5d992ba26cadcd078657446b1))
+
 ## 3.4.0 - 2026-12-16
 
 ### Features
