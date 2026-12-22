@@ -160,7 +160,8 @@ pub const ProxyDetail = struct {
 /// days. It has no hit counts: those belong to `ProxyDetail`. Dates are
 /// `YYYY-MM-DD`.
 pub const IspproxyDetail = struct {
-    /// The proxy network's ID in its catalog, empty where unattributed.
+    /// The proxy network's ID in its catalog, empty where unattributed, and
+    /// the likely one below `high` confidence.
     provider: ?[]const u8 = null,
     /// The name the catalog gives it.
     provider_name: ?[]const u8 = null,
@@ -170,11 +171,10 @@ pub const IspproxyDetail = struct {
     /// The last day it was listed, earlier than the newest day once it is no
     /// longer listed.
     last_seen: ?[]const u8 = null,
-    /// `high` where a proxy service is known to sell or run the address,
-    /// `medium` where it runs as a proxy server that no proxy service is
-    /// confirmed to sell (`provider`, where set, names the likely one), `low`
-    /// where it shares a leased block with such addresses. A string, so a value
-    /// added later does not fail the answer.
+    /// How sure we are that the address is an ISP proxy: `high` where we're
+    /// sure, `medium` where it likely is, and `low` where it may be, on
+    /// evidence too weak to block it on alone. A string, so a value added later
+    /// does not fail the answer.
     confidence: ?[]const u8 = null,
 };
 
@@ -335,9 +335,9 @@ pub const PlaceDetail = struct {
     country: ?[]const u8 = null,
     /// An airport's three-letter IATA code, empty for any other place.
     iata: ?[]const u8 = null,
-    /// `high` where the range serves the place named, `medium` where it may serve
-    /// any of an operator's sites. A string, so a value added later does not fail
-    /// the answer.
+    /// `high` or `medium`: how sure we are that the range serves the place,
+    /// `medium` less sure than `high`. A string, so a value added later does not
+    /// fail the answer.
     confidence: ?[]const u8 = null,
 };
 
