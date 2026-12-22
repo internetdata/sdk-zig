@@ -143,7 +143,7 @@ pub const Diagnostics = struct {
     /// Long enough for every message the API sends, and short enough that a
     /// batch of a hundred thousand addresses can afford one per entry. A longer
     /// message is truncated rather than allocated.
-    pub const max_message_len = 128;
+    pub const max_message_len = 256;
     /// Longer than every code RFC 6749 and RFC 8628 define.
     pub const max_error_code_len = 48;
 
