@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.4.2 - 2026-12-22
+
+### Fixes
+
+- Diagnostics holds 256 bytes of the API's message: 128 cut the keyless sign-up link ([`1777fdc`](https://github.com/internetdata/sdk-zig/commit/1777fdcb34fabda785232257cbc9382da4f7b2fe))
+- Re-pin the spec to 2026.12.19: other_origins items are int64 ([`dc844ac`](https://github.com/internetdata/sdk-zig/commit/dc844ac4b8128aeb33984a3bcef11223ab051af4))
+- Spec 2026.12.22: the 429 for a day's keyless lookups, and how sure a confidence is ([`68c3511`](https://github.com/internetdata/sdk-zig/commit/68c35111275f439808617727c0fe7f505139fafc))
+
 ## 3.4.1 - 2026-12-18
 
 ### Fixes
