@@ -87,7 +87,7 @@ if (result.value.place) |place| {
 }
 ```
 
-The API answers a key past its organization's quota with a `429`, which the call raises as `error.QuotaExceeded`: it lasts until the quota resets, so the library never retries it. An answer whose `cap_reached` is true (none is today) is not handed back as an answer either: the call fails with `error.QuotaExceeded`, status 200, and the answer is in `diagnostics.result`. Pass a `Diagnostics` and catch it:
+The API answers a key past its organization's quota with a `429`, which the call raises as `error.QuotaExceeded`: it lasts until the quota resets, so the library never retries it. An address using no key has a quota of its own, refused the same way. An answer whose `cap_reached` is true (none is today) is not handed back as an answer either: the call fails with `error.QuotaExceeded`, status 200, and the answer is in `diagnostics.result`. Pass a `Diagnostics` and catch it:
 
 ```zig
 var diagnostics: internetdata.Diagnostics = .{};
@@ -384,7 +384,7 @@ Retries and how many of them are per call as well as per client:
 const catalog = try client.database().list(.{ .retries = 4 });
 ```
 
-`RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are not the same thing. `RateLimited` carries `Retry-After`, and the library waits and retries it for you. `QuotaExceeded` doesn't, and the library never retries it. A 429 is a key past its organization's quota (or a paid key's overage cap), or something in between, such as a proxy; an answer with `cap_reached` true (none today) raises it with status 200 and the answer in `diagnostics.result`, as above. Nothing else in the 4xx range is retried at all: a misspelled database ID is a 404, and asking for it three times gets the same answer three times.
+`RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are not the same thing. `RateLimited` carries `Retry-After`, and the library waits and retries it for you. `QuotaExceeded` doesn't, and the library never retries it. A 429 is a key past its organization's quota (or a paid key's overage cap), an address using no key past its own quota, or something in between, such as a proxy; an answer with `cap_reached` true (none today) raises it with status 200 and the answer in `diagnostics.result`, as above. Nothing else in the 4xx range is retried at all: a misspelled database ID is a 404, and asking for it three times gets the same answer three times.
 
 ### Timeouts
 

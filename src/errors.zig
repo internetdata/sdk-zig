@@ -4,11 +4,10 @@ const lookup = @import("lookup.zig");
 
 /// Why a request failed.
 ///
-/// `QuotaExceeded` is two things, neither retried. A 429 is a spent allowance:
-/// the organization's quota (or a paid key's reached overage cap), which lasts
-/// until it resets, or, with no key, the address's lookups for the UTC day,
-/// which are used until 00:00 UTC while a free key answers. It is told from
-/// `RateLimited` (the API protecting itself, carrying `Retry-After`, and
+/// `QuotaExceeded` is two things, neither retried. A 429 is a spent quota: the
+/// organization's (or a paid key's reached overage cap), which lasts until it
+/// resets, or with no key the address's own, and a free key answers. It is told
+/// from `RateLimited` (the API protecting itself, carrying `Retry-After`, and
 /// retrying works) by that header alone. A lookup answered with `cap_reached`
 /// true (none is today) is the other, status 200: the answer is in
 /// `Diagnostics.result`.
