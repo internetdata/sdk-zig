@@ -243,6 +243,8 @@ result.value.is_bogon; // true
 result.raw.len;        // 0, this answer was computed rather than served
 ```
 
+An IPv6 address with a zone, such as `fe80::1%eth0`, is judged without it, and the answer's `ip` is the text you passed.
+
 The check is available on the client, which is handy when your inputs are addresses anyway:
 
 ```zig

@@ -446,6 +446,56 @@ test "retries are configurable per call" {
     try std.testing.expectEqual(3, harness.stub.callCount());
 }
 
+// A link-local peer arrives as `fe80::1%eth0`, and the API refuses a zone with a 400.
+test "a zoned bogon is answered locally, under the text it was passed as" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+
+    const zoned = [_][]const u8{ "fe80::1%eth0", "::1%lo", "fe80::1%12", "::ffff:10.0.0.1%eth0" };
+    for (zoned) |ip| {
+        const result = try client.lookup(ip);
+        defer result.deinit();
+        try std.testing.expect(result.value.is_bogon);
+        try std.testing.expectEqualStrings(ip, result.value.ip);
+    }
+    var batch = try client.lookupBatch(&zoned, .{});
+    defer batch.deinit();
+    for (zoned) |ip| {
+        const entry = batch.get(ip) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(entry.ok.value.is_bogon);
+        try std.testing.expectEqualStrings(ip, entry.ok.value.ip);
+    }
+    try std.testing.expectEqual(0, harness.stub.callCount());
+}
+
+test "a zoned public address is sent as passed, and IPv4 has no zones" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+
+    const sent = [_][2][]const u8{
+        .{ "2606:4700:4700::1111%eth0", "/2606%3A4700%3A4700%3A%3A1111%25eth0" },
+        .{ "::ffff:8.8.8.8%eth0", "/%3A%3Affff%3A8.8.8.8%25eth0" },
+    };
+    // The stub has no route for either, so each is its 404.
+    for (sent) |case| {
+        try std.testing.expectError(error.BadRequest, client.lookup(case[0]));
+    }
+    // An empty zone is none, and these are no addresses at all.
+    for ([_][]const u8{ "10.0.0.1%eth0", "fe80::1%" }) |ip| {
+        try std.testing.expectError(error.BadRequest, client.lookup(ip));
+    }
+    try std.testing.expectEqual(sent.len, harness.stub.callCount());
+    for (sent, harness.stub.seen()) |case, call| {
+        try std.testing.expectEqualStrings(case[1], call.target);
+    }
+}
+
 // A 429 with no Retry-After is a spent allowance, and retrying it is hammering
 // a quota that will not recover until its window rolls over.
 test "a spent quota is never retried" {

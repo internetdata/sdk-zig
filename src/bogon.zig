@@ -7,12 +7,13 @@ const bogons = @import("bogons.zig");
 /// IPv6 equivalents and the 6to4 and Teredo ranges that wrap them.
 ///
 /// The API answers them from the address alone, so the client answers them
-/// itself and they never cost a request. An address that will not parse is not
-/// a bogon: the API is the authority on what is a valid address, and answering
-/// `false` is what sends it there.
+/// itself and they never cost a request. A zone on an IPv6 address
+/// (`fe80::1%eth0`) is left out of the judgment. An address that will not parse
+/// is not a bogon: the API is the authority on what is a valid address, and
+/// answering `false` is what sends it there.
 pub fn isBogon(ip: []const u8) bool {
     if (std.mem.indexOfScalar(u8, ip, ':') != null) {
-        const addr = parseV6(ip) orelse return false;
+        const addr = parseV6(unzoned(ip)) orelse return false;
         // An IPv4-mapped address is judged as the IPv4 address it carries. What
         // is left is IPv6, the IPv4-compatible ::a.b.c.d included, which stays
         // inside ::/96.
@@ -29,12 +30,24 @@ pub fn isBogon(ip: []const u8) bool {
     return isV4Bogon(parseV4(ip) orelse return false);
 }
 
-/// Whether `ip` is an IPv4 or an IPv6 address, in any spelling `isBogon` reads.
+/// Whether `ip` is an IPv4 or an IPv6 address, in any spelling `isBogon` reads:
+/// an IPv6 one with or without a zone.
 pub fn isAddress(ip: []const u8) bool {
     if (std.mem.indexOfScalar(u8, ip, ':') != null) {
-        return parseV6(ip) != null;
+        return parseV6(unzoned(ip)) != null;
     }
     return parseV4(ip) != null;
+}
+
+/// The address without the zone an IPv6 one can carry, which names an interface
+/// and is no part of the address. Any other string is returned as given, an IPv4
+/// address with a `%` included, which is no address.
+fn unzoned(ip: []const u8) []const u8 {
+    const at = std.mem.indexOfScalar(u8, ip, '%') orelse return ip;
+    if (at + 1 == ip.len or std.mem.indexOfScalar(u8, ip[0..at], ':') == null) {
+        return ip;
+    }
+    return ip[0..at];
 }
 
 /// The longest address `unmapped` writes, `255.255.255.255`.
