@@ -21,6 +21,12 @@ fn lookUp(client: *internetdata.Client, ip: []const u8) bool {
     return std.mem.eql(u8, answer.value.ip, ip);
 }
 
+fn answersAs(client: *internetdata.Client, ip: []const u8, want: []const u8) bool {
+    var answer = client.lookup(ip) catch return false;
+    defer answer.deinit();
+    return std.mem.eql(u8, answer.value.ip, want);
+}
+
 fn failsAsServerError(client: *internetdata.Client, ip: []const u8) bool {
     var answer = client.lookup(ip) catch |err| return err == error.ServerError;
     answer.deinit();
@@ -63,6 +69,34 @@ test "concurrent lookups of one address send one request" {
         try std.testing.expect(future.await(io));
     }
     try std.testing.expectEqual(1, harness.stub.callCount());
+}
+
+test "spellings of one IPv6 address looked up at once share one request" {
+    const harness = try Harness.start(std.testing.allocator);
+    defer harness.deinit();
+    harness.stub.delay = .fromMilliseconds(300);
+    const spellings = [_][]const u8{
+        "2a00:1450::1",
+        "2A00:1450::1",
+        "2a00:1450:0:0:0:0:0:1",
+        "2a00:1450::0001",
+    };
+    const body = try support.lookupBody(harness.stub.arena.allocator(), spellings[0], "");
+    for (spellings) |ip| {
+        try harness.stub.route(try harness.stub.printed("/{s}", .{ip}), .ok(body));
+    }
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+    const io = harness.io();
+
+    var futures: [spellings.len]Io.Future(bool) = undefined;
+    for (&futures, spellings) |*future, ip| {
+        future.* = try io.concurrent(answersAs, .{ &client, ip, spellings[0] });
+    }
+    for (&futures) |*future| {
+        try std.testing.expect(future.await(io));
+    }
+    try std.testing.expect(harness.stub.calledOnly("/" ++ spellings[0]));
 }
 
 test "without a cache every lookup is served" {

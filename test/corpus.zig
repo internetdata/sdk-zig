@@ -16,6 +16,7 @@ const source = @embedFile("corpus");
 pub const Corpus = struct {
     isBogon: []const BogonCase,
     ipv4Mapped: []const MappedCase,
+    ipv6Spellings: []const SpellingCase,
     bogonResponse: BogonResponse,
     lookup: []const LookupCase,
     batch: []const BatchCase,
@@ -51,6 +52,14 @@ pub const MappedCase = struct {
     ip: []const u8,
     carries: []const u8,
     expect: bool,
+    why: []const u8,
+};
+
+/// One IPv6 address in the spellings a header can carry: `carries` is the text
+/// the API answers it in, and the one every spelling is cached and sent as.
+pub const SpellingCase = struct {
+    carries: []const u8,
+    ips: []const []const u8,
     why: []const u8,
 };
 

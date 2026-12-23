@@ -33,7 +33,9 @@ const Allocator = std.mem.Allocator;
 /// are the wire names, so `std.json` matches them without a rename table, and a
 /// spec change is picked up by editing this struct.
 pub const Answer = struct {
-    /// The address looked up, as parsed: `::ffff:a.b.c.d` answers as `a.b.c.d`.
+    /// The address looked up: `::ffff:a.b.c.d` answers as `a.b.c.d`, and any
+    /// other IPv6 address in its canonical text (RFC 5952). A bogon answered
+    /// locally keeps the text you passed.
     ip: []const u8,
     /// Reserved space, answered from the address alone. The client answers a
     /// bogon itself, and never sends one.
