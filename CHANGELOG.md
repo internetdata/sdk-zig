@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.4.3 - 2026-12-23
+
+### Fixes
+
+- Judge a zoned IPv6 address without its zone ([`f44825f`](https://github.com/internetdata/sdk-zig/commit/f44825ff2f06956365869756d9789ac41d931666))
+- Cache: one entry for every spelling of an IPv6 address ([`1230fd0`](https://github.com/internetdata/sdk-zig/commit/1230fd0ab97048772348d550a09be14f1eb4acf4))
+- Cache: never mix an address's answer with another's user agent ([`ebab949`](https://github.com/internetdata/sdk-zig/commit/ebab94916e8e8872efb44061d10e90ad0a238fee))
+- Refuse a malformed IPv6 address rather than rewrite it ([`ccb9ffc`](https://github.com/internetdata/sdk-zig/commit/ccb9ffce946b4a1e8ed111190b3cd621202e7202))
+- Spec 2026.12.22.2: a spent quota, and is_tor as any Tor node ([`0be7273`](https://github.com/internetdata/sdk-zig/commit/0be72736b8babfc0339d56bba3c6d3042ec1a700))
+
 ## 3.4.2 - 2026-12-22
 
 ### Fixes
