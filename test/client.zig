@@ -471,6 +471,26 @@ test "a zoned bogon is answered locally, under the text it was passed as" {
     try std.testing.expectEqual(0, harness.stub.callCount());
 }
 
+test "a zone holding any text shares no cache entry with another address's agent" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const zoned = "2606:4700:4700::1111%a";
+    const lookalike = zoned ++ " agent";
+    try harness.stub.routeLookup(zoned);
+    try harness.stub.routeLookup(lookalike);
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+
+    const first = try client.lookup(lookalike);
+    defer first.deinit();
+    const second = try client.lookupWith(zoned, .{ .user_agent = "agent" });
+    defer second.deinit();
+
+    try std.testing.expectEqualStrings(zoned, second.value.ip);
+    try std.testing.expectEqual(2, harness.stub.callCount());
+}
+
 test "a zoned public address is sent as passed, and IPv4 has no zones" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);

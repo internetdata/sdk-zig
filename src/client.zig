@@ -1172,11 +1172,11 @@ fn agentQuery(agent: ?[]const u8, slot: *[1]http.Transport.Param) []const http.T
 
 /// What an answer is cached and shared under: the address alone without an
 /// agent, which the caller then owns nothing of, and otherwise the address and
-/// the agent, which the caller frees. An address holds no space, so the first
-/// one ends it.
+/// the agent, which the caller frees. A zone can hold any text, so the pair's
+/// key opens with a space, as no address does, and says how long the address is.
 fn pairKey(gpa: Allocator, address: []const u8, agent: []const u8) Allocator.Error![]const u8 {
     if (agent.len == 0) return address;
-    return std.fmt.allocPrint(gpa, "{s} {s}", .{ address, agent });
+    return std.fmt.allocPrint(gpa, " {d} {s}{s}", .{ address.len, address, agent });
 }
 
 /// A member of a JSON object that is itself an object, or null.
