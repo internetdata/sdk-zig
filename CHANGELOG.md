@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.4.4 - 2026-12-24
+
+### Fixes
+
+- A connection whose write failed is closed rather than reused ([`f996cbb`](https://github.com/internetdata/sdk-zig/commit/f996cbb6c23e0ed9785001dd9d161082b7ea4616))
+- An address no request can carry as written is refused alone and sent whole ([`72aad2f`](https://github.com/internetdata/sdk-zig/commit/72aad2f29a26a21af4a088d23e7dd6d8ce301372))
+- A concurrency of 0 is refused when the client is built, under ReleaseFast too ([`2c839db`](https://github.com/internetdata/sdk-zig/commit/2c839db061a393b073c1fde3a381c67c9c5e25ff))
+- Cache: a ttl past 292 years is kept as that, never overflowing ([`8b5657c`](https://github.com/internetdata/sdk-zig/commit/8b5657cc46a8a0c27e047cd73a58c87f01c402b0))
+- An empty Location on a download redirect is a retried server error, never the link ([`26f4162`](https://github.com/internetdata/sdk-zig/commit/26f41621b6360acf88886e1ef49f6bdbcf478eae))
+
 ## 3.4.3 - 2026-12-23
 
 ### Fixes
