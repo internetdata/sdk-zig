@@ -89,10 +89,11 @@ pub const Pkce = struct {
 /// The OAuth authorization server behind the API: the device flow, the
 /// authorization code flow with PKCE, token refresh and revocation.
 ///
-/// Every call takes a client ID, which is issued on request from
-/// support@internetdata.io, or for the authorization code flow is the https URL
-/// of a client metadata document the app serves. None of these requests carries
-/// the client's API key, and none needs one.
+/// Every call takes a client ID. Only a client InternetData registered, such as
+/// its CLI, can use the device flow. Any other app uses the authorization code
+/// flow, and its client ID is the https URL of a client metadata document it
+/// serves, or the ID that `register` returns. None of these requests carries the
+/// client's API key, and none needs one.
 /// Every answer is a `std.json.Parsed` whose arena owns it, so `deinit` is the
 /// whole cleanup.
 ///
