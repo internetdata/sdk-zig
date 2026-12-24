@@ -2439,7 +2439,8 @@ test "a connection the origin reset while idle fails one call, not every later o
         const gpa = std.testing.allocator;
         const harness = try Harness.start(gpa);
         defer harness.deinit();
-        try harness.stub.route("/9.9.9.9", .{ .body = "{\"ip\":\"9.9.9.9\"}", .reset = true });
+        const body = try support.lookupBody(harness.stub.arena.allocator(), "9.9.9.9", "");
+        try harness.stub.route("/9.9.9.9", .{ .body = body, .reset = true });
         try harness.stub.routeLookup("1.1.1.1");
 
         var client = try harness.client(.{ .cache = null, .retries = 0 });
