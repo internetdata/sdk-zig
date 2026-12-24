@@ -123,7 +123,7 @@ test "every request names the SDK, OAuth's and the transfer's included" {
     }
 }
 
-// Today every endpoint is licensed, so a keyless client only ever gets a 401.
+// Every database endpoint is licensed, so a keyless client gets a 401 from each.
 // It still has to BUILD and to send no credential at all: an empty key is what a
 // missing CI secret interpolates to, and `Bearer ` is a worse answer than none.
 test "a keyless client sends no authorization header at all" {

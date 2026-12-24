@@ -264,7 +264,7 @@ pub const Client = struct {
         diag.reset();
 
         // Checked before a bogon or a cached answer, which need no request:
-        // 4.3.2 answered both with any timeout at all (measured 2026-09-26).
+        // an earlier release answered both with any timeout at all.
         const timeout = options.timeout orelse self.timeout;
         try http.checkTimeout(diag, timeout);
         // Judged, cached and sent as the address it carries.
@@ -551,8 +551,8 @@ pub const Client = struct {
         var batch: Batch = .{ .gpa = self.gpa };
         errdefer batch.deinit();
         // A concurrency of zero, or a timeout no attempt can meet, refuses every
-        // address, a bogon and a cached answer included: 4.3.2 still answered
-        // those two with an impossible timeout (measured 2026-09-26).
+        // address, a bogon and a cached answer included: an earlier release
+        // still answered those two with an impossible timeout.
         var refusal: ?Batch.Failure = null;
         if (options.concurrency) |n| if (n == 0) {
             var failure: Batch.Failure = .{ .err = error.BadRequest };
