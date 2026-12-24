@@ -7,11 +7,13 @@
 # optionality changed. Run it after scripts/download-spec.sh, and edit
 # src/database.zig, src/lookup.zig or src/entitlement.zig until it passes.
 #
-# Every v2 database schema, every lookup schema and the entitlement are
-# checked: a lookup member that is optional in the spec reads as null when a
-# plan leaves it out, so a drift there is a wrong ANSWER rather than a missing
-# convenience. v1 is legacy and customer-specific and this client does not speak
-# it, so its schemas are deliberately absent below.
+# Every schema an answer this client reads refers to, however deeply, is checked
+# against the struct PAIRS names for it, or is named in EXCEPTIONS with why no
+# struct holds it. One in neither fails, since a shape nothing watches drifts
+# without a sign. A lookup member that is optional in the spec reads as null
+# when a plan leaves it out, so a drift there is a wrong ANSWER rather than a
+# missing convenience. v1 is legacy and customer-specific and this client speaks
+# neither it nor the account API, so their answers are left out.
 #
 # Optionality is read the way the model spells it: a Zig field with a default is
 # optional, one without is required, and a nullable property has to be an
@@ -38,9 +40,10 @@ import sys
 
 spec_path = sys.argv[1]
 
-# <spec schema>: (<zig struct>, <file>). `DbChecksums`, `Download` and the three
-# lookup answers are spelled differently in the model; the rest carry the spec's
-# own name, and the entitlement's live in src/entitlement.zig.
+# <spec schema>: (<zig struct>, <file>). `DbChecksums`, `Download`, the three
+# lookup answers and `TokenResponse`, read through its wire struct, are spelled
+# differently in the model; the rest carry the spec's own name, and the
+# entitlement's live in src/entitlement.zig.
 PAIRS = {
     "Database": ("Database", "src/database.zig"),
     "DatabaseVersion": ("DatabaseVersion", "src/database.zig"),
@@ -51,6 +54,10 @@ PAIRS = {
     "LookupResponse": ("Answer", "src/lookup.zig"),
     "AsnLookupResponse": ("AsnAnswer", "src/lookup.zig"),
     "DomainLookupResponse": ("DomainAnswer", "src/lookup.zig"),
+    "OauthMetadata": ("OauthMetadata", "src/oauth.zig"),
+    "DeviceAuthorization": ("DeviceAuthorization", "src/oauth.zig"),
+    "ClientRegistration": ("ClientRegistration", "src/oauth.zig"),
+    "TokenResponse": ("WireTokenResponse", "src/oauth.zig"),
 }
 for schema in (
     "ClassDetail", "ProxyDetail", "PubproxyDetail", "CarrierDetail", "SatelliteDetail", "SshDetail",
@@ -59,11 +66,73 @@ for schema in (
     "DnsMxRecord", "DnsNsRecord", "DnsCnameRecord", "DomainHost", "CohostedDomains", "DomainIpRanges",
     "DomainIpRange", "DisposableDetail", "DomainWeb", "DomainWebLinks", "DomainRedirects", "DomainBacklinks",
     "BotDetail", "UserAgentVerdict", "ReverseIp", "ReverseAsn", "DomainReverseIp", "DomainReverseNs",
-    "DomainReverseMx", "DomainCompany", "IspproxyDetail", "PlaceDetail", "DomainIpRangesDomain",
+    "DomainReverseMx", "DomainCompany", "IspproxyDetail", "PlaceDetail", "DomainIpRangesDomain", "AsnHostedDomains",
 ):
     PAIRS[schema] = (schema, "src/lookup.zig")
 for schema in ("Entitlement", "EntitlementApikey", "EntitlementPlan", "EntitlementUsage"):
     PAIRS[schema] = (schema, "src/entitlement.zig")
+
+# Reached from an answer and held by no struct, each for the reason given.
+EXCEPTIONS = {
+    "DatabaseFormat": "a response enum, read as a string",
+    "Standing": "a response enum, read as a string",
+    "BatchLookupResponse": "read as its two maps, each entry by hand (src/client.zig)",
+    "BatchLookupError": "a batch entry's failure, read by hand (src/client.zig)",
+}
+
+# The answers the client reads are the 2xx responses of every path but these.
+SKIPPED_PATHS = ("/api/v1/database/", "/api/v1/iam/")
+
+
+# The lines of each component in `section` (schemas, responses), by name.
+def components(lines, section):
+    found, inside, name = {}, False, None
+    for line in lines:
+        if re.match(rf"^  {section}:", line):
+            inside = True
+            continue
+        if inside and re.match(r"^  \S", line):
+            inside = False
+        if not inside:
+            continue
+        top = re.match(r"^    ([A-Za-z0-9_]+):", line)
+        if top:
+            name = top.group(1)
+            found[name] = []
+        elif name:
+            found[name].append(line)
+    return found
+
+
+# Every schema the 2xx responses refer to, directly or through other schemas.
+def answered_schemas(lines):
+    shared = {section: components(lines, section) for section in ("schemas", "responses")}
+    queue, inside, path, status = [], False, "", ""
+    for line in lines:
+        if re.match(r"^[a-z]", line):
+            inside = line.startswith("paths:")
+            continue
+        if not inside:
+            continue
+        if re.match(r"^  \S", line):
+            path, status = line.strip().rstrip(":"), ""
+            continue
+        code = re.match(r"^        '?(\d{3}|default)'?:", line)
+        if code:
+            status = code.group(1)
+        elif re.match(r"^      \S", line):
+            status = ""
+        if status.startswith("2") and not path.startswith(SKIPPED_PATHS):
+            queue += re.findall(r"#/components/(schemas|responses)/([A-Za-z0-9_]+)", line)
+    reached = []
+    while queue:
+        section, name = queue.pop(0)
+        if (section, name) in reached:
+            continue
+        reached.append((section, name))
+        for line in shared[section].get(name, []):
+            queue += re.findall(r"#/components/(schemas|responses)/([A-Za-z0-9_]+)", line)
+    return [name for section, name in reached if section == "schemas"]
 
 
 def spec_members(lines, schema):
@@ -88,7 +157,7 @@ def spec_members(lines, schema):
         if mode == "required" and line.startswith("        - "):
             required.add(line.split()[1])
         elif mode == "properties":
-            name = re.match(r"^        ([a-z0-9_]+):", line)
+            name = re.match(r"^        ([a-z0-9_:]+):", line)
             if name:
                 current = name.group(1)
                 members.add(current)
@@ -115,14 +184,14 @@ def model_members(lines, struct, schema, model_path):
     members = set()
     inside = False
     for line in lines:
-        if line.rstrip() == f"pub const {struct} = struct {{":
+        if line.rstrip().removeprefix("pub ") == f"const {struct} = struct {{":
             inside = True
             continue
         if not inside:
             continue
         if line.startswith("};"):
             break
-        field = re.match(r'^    ([a-z0-9_@"]+): (\??)', line)
+        field = re.match(r'^    ([a-z0-9_]+|@"[^"]+"): (\??)', line)
         if field:
             name, optional_type, defaulted = field.group(1).strip('@"'), field.group(2) == "?", " = " in line
             if defaulted and (model_path, struct, name) in required_on_wire:
@@ -151,6 +220,14 @@ for schema in PAIRS:
     for name, kind in spec_members(spec, schema):
         spec_kinds[(schema, name)] = kind
 failed = False
+answered = answered_schemas([line.rstrip("\n") for line in spec])
+if not answered:
+    print(f"  FAIL no answer found in {spec_path}", file=sys.stderr)
+    failed = True
+for schema in answered:
+    if schema not in PAIRS and schema not in EXCEPTIONS:
+        print(f"  FAIL {schema}: an answer holds it, and PAIRS and EXCEPTIONS do not name it", file=sys.stderr)
+        failed = True
 for schema, (struct, model_path) in PAIRS.items():
     if model_path not in models:
         models[model_path] = open(model_path).readlines()
