@@ -11,7 +11,7 @@ const internetdata = @import("internetdata");
 
 const staging = @import("staging.zig");
 
-/// The one client ID staging accepts, already public in the CLI's source.
+/// A client the server registers, already public in the CLI's source.
 const client_id = "internetdata-cli";
 /// Where staging sends a person to approve a device sign-in.
 const staging_console = "https://app-staging.internetdata.io";

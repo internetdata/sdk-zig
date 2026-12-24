@@ -15,15 +15,12 @@ const internetdata = @import("internetdata");
 
 const staging = @import("staging.zig");
 
-/// The organization licenses the two bogon databases and nothing else. At 264
-/// bytes and 760 bytes they are the only ones small enough to move in CI, and
-/// this one is published in both formats.
+/// Moved by name, and published in both formats.
 const dataset_id = "bogon_ip_v1";
 const format: internetdata.Format = .csvgz;
 
-/// 8 MiB against a 760-byte database. Four orders of magnitude of headroom, so
-/// tripping it means the suite is pointed somewhere unintended, which is exactly
-/// when a transfer must not go ahead.
+/// Past this the file is not moved: either the suite is pointed somewhere
+/// unintended or the dataset has outgrown CI.
 const ceiling = 8 << 20;
 
 const standings = [_][]const u8{ "licensed", "expired", "unlicensed" };
