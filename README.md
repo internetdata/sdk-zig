@@ -202,7 +202,7 @@ var batch = try client.lookupBatch(many_ips, .{ .concurrency = 4, .retries = 4 }
 defer batch.deinit();
 ```
 
-A batch is only as concurrent as the `std.Io` you gave the client: `std.Io.Threaded` runs the requests on its thread pool, and an implementation that cannot start a second task answers them one at a time.
+A `concurrency` of 0 fails every address with `error.BadRequest` on a batch, and panics on `Client.init`. A batch is only as concurrent as the `std.Io` you gave the client: `std.Io.Threaded` runs the requests on its thread pool, and an implementation that cannot start a second task answers them one at a time.
 
 ### Caching
 

@@ -52,6 +52,7 @@ pub const Options = struct {
     /// Null disables caching, so every lookup of a non-bogon address is served.
     cache: ?CacheOptions = .{},
     /// Concurrent batch requests - chunks of up to 1000 addresses - during a batch.
+    /// At least 1: `init` panics on 0, in every optimize mode.
     concurrency: usize = 8,
     /// Further attempts a transient failure gets.
     retries: u32 = 2,
@@ -157,7 +158,9 @@ pub const Client = struct {
     /// runs tasks in parallel, since the workers allocate their own answers.
     /// The general purpose allocators in `std.heap` are.
     pub fn init(gpa: Allocator, io: Io, options: Options) InitError!Client {
-        std.debug.assert(options.concurrency > 0);
+        // No batch could run on it. `InitError` is public and cannot grow without a major, and an assert is
+        // compiled out under ReleaseFast, so this panics.
+        if (options.concurrency == 0) @panic("InternetData: concurrency must be at least 1");
         std.debug.assert(http.validTimeout(options.timeout));
 
         const base_url = std.mem.trimEnd(u8, options.base_url, "/");

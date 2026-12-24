@@ -8,12 +8,13 @@ pub fn build(b: *std.Build) void {
     // back through this so its user agent cannot drift from what was released.
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "version", @import("build.zig.zon").version);
+    const options_module = build_options.createModule();
 
     const internetdata = b.addModule("internetdata", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "build_options", .module = build_options.createModule() }},
+        .imports = &.{.{ .name = "build_options", .module = options_module }},
     });
 
     const test_step = b.step("test", "Run the unit and conformance tests");
@@ -31,6 +32,24 @@ pub fn build(b: *std.Build) void {
     for (suites) |path| {
         test_step.dependOn(&b.addRunArtifact(suite(b, internetdata, target, optimize, path)).step);
     }
+
+    // `init` refuses what no batch can run on with a panic, which has to hold in ReleaseFast, where an assert is
+    // compiled out. So this program and the library it imports are built that way whatever `-Doptimize` says.
+    const fast = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "build_options", .module = options_module }},
+    });
+    const refused = b.addExecutable(.{ .name = "refused", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/refused.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "internetdata", .module = fast }},
+    }) });
+    const run_refused = b.addRunArtifact(refused);
+    run_refused.expectStdErrMatch("concurrency must be at least 1");
+    test_step.dependOn(&run_refused.step);
 
     // Built by CI so the programs the README points at cannot go stale.
     const example_step = b.step("example", "Build the example programs into zig-out/bin");
