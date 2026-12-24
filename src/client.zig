@@ -31,7 +31,9 @@ pub const CacheOptions = struct {
     /// Maximum number of addresses held.
     max_entries: usize = 10_000,
     /// How long an answer stays fresh. An answer marked `cap_reached` stays a
-    /// minute at most, and each hit raises `error.QuotaExceeded` again.
+    /// minute at most, and each hit raises `error.QuotaExceeded` again. One
+    /// longer than `std.math.maxInt(i64)` nanoseconds, about 292 years, is kept
+    /// as that.
     ttl: Io.Duration = .fromSeconds(60 * 60),
 };
 
