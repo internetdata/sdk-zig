@@ -2464,3 +2464,73 @@ test "a connection the origin reset while idle fails one call, not every later o
         after.deinit();
     }
 }
+
+// std writes a string that is not UTF-8 as an array of numbers, which the API
+// refuses the whole body for: one visitor's bytes failed every address beside it.
+test "a batch holding bytes that are not UTF-8 fails no other address" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+    try harness.stub.routeLookup("9.9.9.9");
+
+    var client = try harness.client(.{ .cache = null, .retries = 0 });
+    defer client.deinit();
+    var agents: std.StringHashMapUnmanaged([]const u8) = .empty;
+    defer agents.deinit(gpa);
+    try agents.put(gpa, "1.1.1.1", "bad\x80agent");
+    var batch = try client.lookupBatch(&.{ "1.1.1.1", "9.9.9.9", "8.8.8.8\x80" }, .{ .user_agents = agents });
+    defer batch.deinit();
+
+    try std.testing.expectEqual(1, harness.stub.callCount());
+    try std.testing.expectEqualStrings(
+        "{\"ips\":[\"1.1.1.1\",\"9.9.9.9\"],\"user_agents\":{\"1.1.1.1\":\"bad\u{FFFD}agent\"}}",
+        harness.stub.seen()[0].body,
+    );
+    try std.testing.expect(batch.get("1.1.1.1").? == .ok);
+    try std.testing.expect(batch.get("9.9.9.9").? == .ok);
+    const refused = batch.get("8.8.8.8\x80").?.failed;
+    try std.testing.expectEqual(error.BadRequest, refused.err);
+    try std.testing.expectEqualStrings("the address is not UTF-8, so it is no IP address", refused.diagnostics.message());
+}
+
+// A path segment of "." or ".." names another path, which the API redirects:
+// sent encoded, it reaches the domain lookup whole.
+test "a domain that is a dot segment is sent encoded" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+    try std.testing.expectError(error.BadRequest, client.lookupDomain("."));
+    try std.testing.expectError(error.BadRequest, client.lookupDomain(".."));
+    try std.testing.expectEqual(2, harness.stub.callCount());
+    try std.testing.expectEqualStrings("/domain/%2E", harness.stub.seen()[0].target);
+    try std.testing.expectEqualStrings("/domain/%2E%2E", harness.stub.seen()[1].target);
+}
+
+// The cache and a batch key an answer on the address and the agent, and a key
+// with an agent opens with a space, so text holding one must not spell it.
+test "an address holding a space is not answered as another address and agent" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+
+    var client = try harness.client(.{});
+    defer client.deinit();
+    (try client.lookupWith("1.1.1.1", .{ .user_agent = "x" })).deinit();
+
+    var cached = try client.lookupBatch(&.{" 7 1.1.1.1x"}, .{});
+    defer cached.deinit();
+    try std.testing.expect(cached.get(" 7 1.1.1.1x").? == .failed);
+
+    var agents: std.StringHashMapUnmanaged([]const u8) = .empty;
+    defer agents.deinit(gpa);
+    try agents.put(gpa, "1.1.1.1", "y");
+    var batch = try client.lookupBatch(&.{ "1.1.1.1", " 7 1.1.1.1y" }, .{ .user_agents = agents });
+    defer batch.deinit();
+    try std.testing.expect(batch.get("1.1.1.1").? == .ok);
+    try std.testing.expect(batch.get(" 7 1.1.1.1y").? == .failed);
+}
