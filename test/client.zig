@@ -2534,3 +2534,31 @@ test "an address holding a space is not answered as another address and agent" {
     try std.testing.expect(batch.get("1.1.1.1").? == .ok);
     try std.testing.expect(batch.get(" 7 1.1.1.1y").? == .failed);
 }
+
+// An empty `Location` is no link, so it is the server's fault like a missing
+// one: retried, and never handed back.
+test "a download redirect with no usable Location is retried, never handed back as the link" {
+    for ([_]?[]const u8{ null, "" }) |location| {
+        const gpa = std.testing.allocator;
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        const headers = [_]Route.Header{.{ .name = "Location", .value = location orelse "" }};
+        try harness.stub.route("/api/v2/database/download", .{
+            .status = 302,
+            .headers = if (location == null) &.{} else &headers,
+        });
+
+        var client = try harness.client(.{ .retries = 1 });
+        defer client.deinit();
+        var diagnostics: internetdata.Diagnostics = .{};
+        if (client.database().downloadUrl("bogon_ip_v1", .csvgz, .{ .diagnostics = &diagnostics })) |url| {
+            defer gpa.free(url);
+            std.debug.print("handed back \"{s}\" as the link\n", .{url});
+            return error.TestUnexpectedResult;
+        } else |err| {
+            try std.testing.expectEqual(error.ServerError, err);
+        }
+        try std.testing.expectEqual(@as(?u16, 302), diagnostics.status);
+        try std.testing.expectEqual(2, harness.stub.callCount());
+    }
+}
