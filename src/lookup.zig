@@ -327,11 +327,13 @@ pub const PlaceDetail = struct {
     name: ?[]const u8 = null,
     /// The brand or chain the place belongs to, empty where none is known.
     brand: ?[]const u8 = null,
-    /// The place's own latitude and longitude, null where the place's point is not
-    /// known and where the plan does not include them: null is no point, never 0.
+    /// The place's latitude and longitude, as exact as `coord_precision` says:
+    /// null for a place that moves, and where the plan does not include them.
+    /// Null is no point, never 0.
     latitude: ?f64 = null,
     longitude: ?f64 = null,
-    /// The place's city, or the range's where the place's is not known.
+    /// The place's city, or the range's where the place's is not known; empty for
+    /// a place that moves.
     city: ?[]const u8 = null,
     /// ISO 3166 country code of the place, or of the range where the place's is not known.
     country: ?[]const u8 = null,
@@ -341,6 +343,15 @@ pub const PlaceDetail = struct {
     /// `medium` less sure than `high`. A string, so a value added later does not
     /// fail the answer.
     confidence: ?[]const u8 = null,
+    /// The region (state or province) that city is in, empty where it has none or
+    /// the place moves.
+    region: ?[]const u8 = null,
+    /// What `latitude` and `longitude` point at: `place`, the place itself;
+    /// `address`, its street address; `postal_code` or `city`, the center of
+    /// either. Empty for a place that moves, and null where the plan does not
+    /// include the point. A string, so a value added later does not fail the
+    /// answer.
+    coord_precision: ?[]const u8 = null,
 };
 
 /// Where the address is. The country members are on every plan, an empty string

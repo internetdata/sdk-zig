@@ -1808,6 +1808,8 @@ const wrong_answers = [_]Case{
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":\"x\"," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"category\":1}," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"iata\":1}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"region\":1}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"coord_precision\":1}," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"latitude\":\"51.4775\"}," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"longitude\":\"x\"}," },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"place\":{\"latitude\":true}," },
@@ -2231,8 +2233,9 @@ test "a place answer reads its row, a null point as null and a number as a float
     const harness = try Harness.start(gpa);
     defer harness.deinit();
     try harness.stub.route("/1.1.1.1", .{ .body = try lookupBody(harness, "1.1.1.1",
-        \\"is_place":true,"place":{"category":"airport","name":"Heathrow Airport","brand":"Heathrow Airport Holdings",
-        \\"latitude":51.4775,"longitude":-0.46139,"city":"West Drayton","country":"GB","iata":"LHR","confidence":"medium"}
+        \\"is_place":true,"place":{"category":"airport","name":"London Heathrow Airport","brand":"Heathrow Airport Holdings",
+        \\"latitude":51.472,"longitude":-0.46145,"coord_precision":"place","city":"London","region":"England","country":"GB",
+        \\"iata":"LHR","confidence":"medium"}
     ) });
     try harness.stub.route("/8.8.8.8", .{ .body = try lookupBody(harness, "8.8.8.8",
         \\"is_place":true,"place":{"category":"university","name":"PSI","latitude":null,"longitude":null,"iata":"",
@@ -2251,14 +2254,16 @@ test "a place answer reads its row, a null point as null and a number as a float
     try std.testing.expectEqual(@as(?bool, true), airport.value.is_place);
     const row = airport.value.place.?;
     try std.testing.expectEqualStrings("airport", row.category.?);
-    try std.testing.expectEqualStrings("Heathrow Airport", row.name.?);
+    try std.testing.expectEqualStrings("London Heathrow Airport", row.name.?);
     try std.testing.expectEqualStrings("Heathrow Airport Holdings", row.brand.?);
-    try std.testing.expectEqualStrings("West Drayton", row.city.?);
+    try std.testing.expectEqualStrings("London", row.city.?);
+    try std.testing.expectEqualStrings("England", row.region.?);
+    try std.testing.expectEqualStrings("place", row.coord_precision.?);
     try std.testing.expectEqualStrings("GB", row.country.?);
     try std.testing.expectEqualStrings("LHR", row.iata.?);
     try std.testing.expectEqualStrings("medium", row.confidence.?);
-    try std.testing.expectEqual(@as(?f64, 51.4775), row.latitude);
-    try std.testing.expectEqual(@as(?f64, -0.46139), row.longitude);
+    try std.testing.expectEqual(@as(?f64, 51.472), row.latitude);
+    try std.testing.expectEqual(@as(?f64, -0.46145), row.longitude);
 
     // A point the place's own is not known for is null, and a value added later is read as served.
     const unknown = try client.lookup("8.8.8.8");

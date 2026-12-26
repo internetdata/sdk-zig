@@ -77,12 +77,12 @@ std.debug.print("{s}\n", .{result.value.company.?.name});        // who uses the
 
 `is_ispproxy` and `ispproxy` are paid members too: an ISP proxy, a proxy server in a datacenter on address space an internet service provider registers or announces, so you can treat it apart from a datacenter proxy. `ispproxy` names the `provider`, the `first_seen` and `last_seen` days and a `confidence` of `high`, `medium` or `low`.
 
-`is_place` (on a paid plan) says whether the address's range serves a place, such as an airport, a hotel or a campus, and `place` (on a paid plan that includes it) names it: its `category`, `name`, `brand`, `city`, `country`, `iata` and `confidence`, and the place's own `latitude` and `longitude`. The point is `null` where the place's own is not known, never 0:
+`is_place` (on a paid plan) says whether the address's range serves a place, such as an airport, a hotel or a campus, and `place` (on a paid plan that includes it) names it: its `category`, `name`, `brand`, `city`, `region`, `country`, `iata` and `confidence`, and its `latitude` and `longitude`, as exact as `coord_precision` says (`place`, `address`, `postal_code` or `city`). The point is `null` for a place that moves, never 0:
 
 ```zig
 if (result.value.place) |place| {
     if (place.latitude) |latitude| {
-        std.debug.print("{s}: {d}\n", .{ place.name.?, latitude }); // Heathrow Airport: 51.4775
+        std.debug.print("{s}: {d}\n", .{ place.name.?, latitude }); // London Heathrow Airport: 51.472
     }
 }
 ```
