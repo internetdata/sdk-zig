@@ -1245,6 +1245,35 @@ test "a login in the base URL is not in the link for a browser, and breaks no ca
     try std.testing.expectEqualStrings("", harness.stub.seen()[0].authorization);
 }
 
+// A link no transport can fetch ends as one of this library's errors, and
+// neither it nor its diagnostics holds the link or its signature.
+test "a download link that cannot be fetched fails as Network, holding none of it" {
+    const gpa = std.testing.allocator;
+    const long_host = "http://" ++ @as([300]u8, @splat('a')) ++ "/file?sig=s3cret";
+    for ([_][]const u8{
+        "/storage/file?sig=s3cret",             "//127.0.0.1/file?sig=s3cret",
+        "http://127.0.0.1:99999/file?sig=s3cret", "http://127.0.0.1:1/file?sig=s3cret",
+        "http://[::1/file?sig=s3cret",          "http://no-such-host.invalid/file?sig=s3cret",
+        "http:///file?sig=s3cret",              "ftp://127.0.0.1/file?sig=s3cret",
+        "http://bad host/file?sig=s3cret",      "http://a%zz/file?sig=s3cret",
+        "http://someone:s3cret@127.0.0.1:1/file?sig=s3cret",
+        long_host,
+    }) |link| {
+        errdefer std.debug.print("{s}\n", .{link});
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        const headers = [_]Route.Header{.{ .name = "Location", .value = link }};
+        try harness.stub.route("/api/v2/database/download", .{ .status = 302, .headers = &headers });
+        var client = try harness.client(.{ .api_key = "key", .retries = 0 });
+        defer client.deinit();
+
+        var diagnostics: internetdata.Diagnostics = .{};
+        try std.testing.expectError(error.Network, client.database().downloadBytes("bogon_ip_v1", .csvgz, .{ .diagnostics = &diagnostics }));
+        try std.testing.expect(std.mem.indexOf(u8, diagnostics.message(), "s3cret") == null);
+        try std.testing.expect(std.mem.indexOfAny(u8, diagnostics.message(), "/?@") == null);
+    }
+}
+
 // The API refuses a part with a leading zero, and read as decimal these are
 // private addresses, or carry one, answered locally as clean ones.
 test "an IPv4 part with a leading zero makes no address" {
