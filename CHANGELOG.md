@@ -2,6 +2,19 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.5.0 - 2026-12-26
+
+### Features
+
+- Read a place's region and coordinate precision (API spec 2026.12.25) ([`81b280f`](https://github.com/internetdata/sdk-zig/commit/81b280f3de26c2620261f8565055291cfc1b77bd))
+
+### Fixes
+
+- Fail a host name over 255 bytes as `error.Network` instead of crashing ([`bc7af0a`](https://github.com/internetdata/sdk-zig/commit/bc7af0a532a557ec9b19ab6d5c48e28535d6c37c))
+- Keep the API key and a base URL's login out of a printed client and browser links ([`f7cb5fd`](https://github.com/internetdata/sdk-zig/commit/f7cb5fd1c797c8b2003dc5b24899f664a952add1))
+- Read an IPv4 part with a leading zero as no address, as the API does ([`e8f1790`](https://github.com/internetdata/sdk-zig/commit/e8f1790313121417237a997c9049cf3d3f69a1b1))
+- Refuse a lookup answer that sends null where the spec allows none ([`ae6b220`](https://github.com/internetdata/sdk-zig/commit/ae6b220157f0b8e0c7aa40e55f3e96c0a0f4a0b8))
+
 ## 3.4.4 - 2026-12-24
 
 ### Fixes
