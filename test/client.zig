@@ -1198,6 +1198,28 @@ test "lookup refuses what is not an address before sending, naming the calls tha
     try std.testing.expect(batch.get("1.1.1.1").? == .ok);
 }
 
+// The API refuses a part with a leading zero, and read as decimal these are
+// private addresses, or carry one, answered locally as clean ones.
+test "an IPv4 part with a leading zero makes no address" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+    for ([_][]const u8{ "010.0.0.1", "010.8.8.8", "::ffff:010.0.0.1", "2606:4700::08.8.8.8" }) |ip| {
+        try std.testing.expect(!client.isBogon(ip));
+        var diagnostics: internetdata.Diagnostics = .{};
+        if (client.lookupWith(ip, .{ .diagnostics = &diagnostics })) |answer| {
+            answer.deinit();
+            std.debug.print("\"{s}\" was answered\n", .{ip});
+            return error.TestExpectedError;
+        } else |err| try std.testing.expectEqual(error.BadRequest, err);
+        try std.testing.expect(std.mem.startsWith(u8, diagnostics.message(), "not an IP address"));
+    }
+    try std.testing.expectEqual(0, harness.stub.callCount());
+}
+
 // The spec gives each lookup path a server of its own, the production host,
 // and a client honoring it would send lookups there whatever base URL it was
 // built with.
