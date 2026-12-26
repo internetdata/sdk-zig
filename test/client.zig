@@ -1251,10 +1251,14 @@ test "a host name too long to resolve fails as Network on every way out" {
     const gpa = std.testing.allocator;
     var threaded: Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
-    var client = try internetdata.Client.init(gpa, threaded.io(), .{
+    var client = internetdata.Client.init(gpa, threaded.io(), .{
         .base_url = "http://" ++ @as([300]u8, @splat('a')),
         .retries = 0,
-    });
+    }) catch |err| {
+        // Zig 0.17's parser refuses such a host itself, so no client is built.
+        try std.testing.expectEqual(error.InvalidBaseUrl, err);
+        return;
+    };
     defer client.deinit();
 
     var diagnostics: internetdata.Diagnostics = .{};
