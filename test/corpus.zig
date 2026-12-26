@@ -23,6 +23,7 @@ pub const Corpus = struct {
     bogons: Bogons,
     errors: []const ErrorCase,
     notAddresses: NotAddresses,
+    retryAfter: RetryAfter,
     unreadable: Unreadable,
     /// The closed sets the API documents. They are pinned as DATA rather than
     /// modelled as Zig enums: an unknown tag fails the whole response to parse,
@@ -79,6 +80,16 @@ pub const NotAddresses = struct {
     why: []const u8,
     expect: struct { kind: []const u8, retryable: bool, requests: usize, messageStarts: []const u8 },
     texts: []const []const u8,
+};
+
+/// `Retry-After` values a 429 can carry: `wait` is retried after the time given,
+/// `backoff` asks for longer than a client can sleep, and `quota` is not a
+/// value the header can hold.
+pub const RetryAfter = struct {
+    why: []const u8,
+    status: u16,
+    body: std.json.Value,
+    cases: []const struct { value: []const u8, expect: []const u8 },
 };
 
 /// 200 bodies for a lookup: each control is an answer, each case is not.

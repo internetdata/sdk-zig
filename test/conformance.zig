@@ -303,6 +303,58 @@ test "text that is no address is refused with nothing sent, in a message holding
     }
 }
 
+// Each value through a real 429, with one retry. None may hold the call for the
+// time it names.
+test "a 429 is retried, whatever Retry-After it carries" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+    const section = data.value.retryAfter;
+
+    // Every value is measured before failing, so one run names each it got wrong.
+    var wrong: ?anyerror = null;
+    for (section.cases) |case| {
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        const arena = harness.stub.arena.allocator();
+        try harness.stub.route("/8.8.8.8", .{
+            .status = section.status,
+            .body = try corpus.json(arena, section.body),
+            .headers = try arena.dupe(Route.Header, &.{.{ .name = "Retry-After", .value = case.value }}),
+        });
+        var client = try harness.client(.{ .retries = 1 });
+        defer client.deinit();
+        var diagnostics: internetdata.Diagnostics = .{};
+        defer diagnostics.deinit();
+
+        const started = std.Io.Clock.awake.now(harness.io());
+        const got: ?internetdata.CallError = if (client.lookupWith("8.8.8.8", .{ .diagnostics = &diagnostics })) |answer| blk: {
+            answer.deinit();
+            break :blk null;
+        } else |err| err;
+        const elapsed_ms = started.untilNow(harness.io(), .awake).toMilliseconds();
+
+        // What the header was read as: a wait of nothing, one too long to sleep,
+        // or nothing readable. The last is a named exception to `quota`: this
+        // library reads any Retry-After as a rate limit, on purpose, since a
+        // value it cannot read still says the server asked it to wait.
+        const seconds = diagnostics.retry_after_s;
+        const read = if (std.mem.eql(u8, case.expect, "wait"))
+            seconds != null and seconds.? == 0
+        else if (std.mem.eql(u8, case.expect, "backoff"))
+            seconds != null and seconds.? > 2_147_483
+        else
+            std.mem.eql(u8, case.expect, "quota") and seconds == null;
+        if (got == null or got.? != error.RateLimited or harness.stub.callCount() != 2 or !read or elapsed_ms > 5000) {
+            std.debug.print("retryAfter/{s} ({s}): {?}, {d} requests, {?d} s, {d} ms\n", .{
+                case.value, case.expect, got, harness.stub.callCount(), seconds, elapsed_ms,
+            });
+            wrong = error.TestExpectedEqual;
+        }
+    }
+    if (wrong) |err| return err;
+}
+
 test "a 200 that is no answer is a retried server error" {
     const gpa = std.testing.allocator;
     const data = try corpus.load(gpa);
