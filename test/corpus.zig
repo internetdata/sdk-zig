@@ -22,6 +22,7 @@ pub const Corpus = struct {
     batch: []const BatchCase,
     bogons: Bogons,
     errors: []const ErrorCase,
+    notAddresses: NotAddresses,
     unreadable: Unreadable,
     /// The closed sets the API documents. They are pinned as DATA rather than
     /// modelled as Zig enums: an unknown tag fails the whole response to parse,
@@ -71,6 +72,13 @@ pub const BogonResponse = struct {
     emptyObjects: []const []const u8,
     emptyLists: []const []const u8,
     answer: std.json.Value,
+};
+
+/// Text that is no address, and how a lookup refuses each.
+pub const NotAddresses = struct {
+    why: []const u8,
+    expect: struct { kind: []const u8, retryable: bool, requests: usize, messageStarts: []const u8 },
+    texts: []const []const u8,
 };
 
 /// 200 bodies for a lookup: each control is an answer, each case is not.

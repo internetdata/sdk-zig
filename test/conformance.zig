@@ -272,6 +272,37 @@ test "a bogon is answered locally, with the ip it was passed as" {
     try std.testing.expectEqual(0, harness.stub.callCount());
 }
 
+// The API answers an AS, a domain and the caller's own address at the lookup's
+// path, so such text is refused unsent. The whole message is asserted, so none
+// of the text, which a visitor may have written, is in it.
+test "text that is no address is refused with nothing sent, in a message holding none of it" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+    const section = data.value.notAddresses;
+    const message = "not an IP address: look up an AS with lookupAsn, and a domain with lookupDomain";
+    try std.testing.expect(std.mem.startsWith(u8, message, section.expect.messageStarts));
+
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    var client = try harness.client(.{});
+    defer client.deinit();
+    for (section.texts) |text| {
+        errdefer std.debug.print("notAddresses \"{s}\"\n", .{text});
+        var diagnostics: internetdata.Diagnostics = .{};
+        defer diagnostics.deinit();
+        if (client.lookupWith(text, .{ .diagnostics = &diagnostics })) |answer| {
+            answer.deinit();
+            return error.TestExpectedError;
+        } else |err| {
+            try std.testing.expectEqualStrings(section.expect.kind, internetdata.kindName(err));
+            try std.testing.expectEqual(section.expect.retryable, internetdata.isRetryable(err));
+        }
+        try std.testing.expectEqualStrings(message, diagnostics.message());
+        try std.testing.expectEqual(section.expect.requests, harness.stub.callCount());
+    }
+}
+
 test "a 200 that is no answer is a retried server error" {
     const gpa = std.testing.allocator;
     const data = try corpus.load(gpa);

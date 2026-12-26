@@ -273,7 +273,7 @@ pub const Client = struct {
         // The API answers an AS or a domain at this same path, in a shape no
         // address lookup can read, so anything else is refused before it is sent.
         if (!bogon.isAddress(carried)) {
-            diag.setMessage("not an IP address: look up an AS with lookupAsn and a domain with lookupDomain");
+            diag.setMessage("not an IP address: look up an AS with lookupAsn, and a domain with lookupDomain");
             return error.BadRequest;
         }
         if (bogon.isBogon(carried)) {
