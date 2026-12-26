@@ -1245,19 +1245,39 @@ test "a login in the base URL is not in the link for a browser, and breaks no ca
     try std.testing.expectEqualStrings("", harness.stub.seen()[0].authorization);
 }
 
+// std asserts on a host name past 255 bytes rather than failing, which ended
+// the process.
+test "a host name too long to resolve fails as Network on every way out" {
+    const gpa = std.testing.allocator;
+    var threaded: Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    var client = try internetdata.Client.init(gpa, threaded.io(), .{
+        .base_url = "http://" ++ @as([300]u8, @splat('a')),
+        .retries = 0,
+    });
+    defer client.deinit();
+
+    var diagnostics: internetdata.Diagnostics = .{};
+    try std.testing.expectError(error.Network, client.lookupWith("1.1.1.1", .{ .diagnostics = &diagnostics }));
+    try std.testing.expectEqualStrings("NameTooLong", diagnostics.message());
+    var batch = try client.lookupBatch(&.{"1.1.1.1"}, .{});
+    defer batch.deinit();
+    try std.testing.expectEqual(error.Network, batch.get("1.1.1.1").?.failed.err);
+    try std.testing.expectError(error.Network, client.oauth().revoke("id", "token", .{}));
+}
+
 // A link no transport can fetch ends as one of this library's errors, and
 // neither it nor its diagnostics holds the link or its signature.
 test "a download link that cannot be fetched fails as Network, holding none of it" {
     const gpa = std.testing.allocator;
     const long_host = "http://" ++ @as([300]u8, @splat('a')) ++ "/file?sig=s3cret";
     for ([_][]const u8{
-        "/storage/file?sig=s3cret",             "//127.0.0.1/file?sig=s3cret",
-        "http://127.0.0.1:99999/file?sig=s3cret", "http://127.0.0.1:1/file?sig=s3cret",
-        "http://[::1/file?sig=s3cret",          "http://no-such-host.invalid/file?sig=s3cret",
-        "http:///file?sig=s3cret",              "ftp://127.0.0.1/file?sig=s3cret",
-        "http://bad host/file?sig=s3cret",      "http://a%zz/file?sig=s3cret",
-        "http://someone:s3cret@127.0.0.1:1/file?sig=s3cret",
-        long_host,
+        "/storage/file?sig=s3cret",                          "//127.0.0.1/file?sig=s3cret",
+        "http://127.0.0.1:99999/file?sig=s3cret",            "http://127.0.0.1:1/file?sig=s3cret",
+        "http://[::1/file?sig=s3cret",                       "http://no-such-host.invalid/file?sig=s3cret",
+        "http:///file?sig=s3cret",                           "ftp://127.0.0.1/file?sig=s3cret",
+        "http://bad host/file?sig=s3cret",                   "http://a%zz/file?sig=s3cret",
+        "http://someone:s3cret@127.0.0.1:1/file?sig=s3cret", long_host,
     }) |link| {
         errdefer std.debug.print("{s}\n", .{link});
         const harness = try Harness.start(gpa);
