@@ -272,6 +272,47 @@ test "a bogon is answered locally, with the ip it was passed as" {
     try std.testing.expectEqual(0, harness.stub.callCount());
 }
 
+test "a 200 that is no answer is a retried server error" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+    const section = data.value.unreadable;
+
+    // Every body is measured before failing, so one run names each it got wrong.
+    var wrong: ?anyerror = null;
+    for ([_][]const corpus.Unreadable.Text{ section.controls, section.cases }, 0..) |group, index| {
+        const refused = index == 1;
+        for (group) |case| {
+            const harness = try Harness.start(gpa);
+            defer harness.deinit();
+            try harness.stub.route("/146.70.116.130", .{ .status = section.status, .body = case.text });
+            var client = try harness.client(.{ .retries = 1 });
+            defer client.deinit();
+            var diagnostics: internetdata.Diagnostics = .{};
+            defer diagnostics.deinit();
+
+            if (client.lookupWith("146.70.116.130", .{ .diagnostics = &diagnostics })) |answer| {
+                answer.deinit();
+                if (refused) {
+                    std.debug.print("unreadable/{s}: answered, want {s}\n", .{ case.name, section.expect.kind });
+                    wrong = error.TestExpectedError;
+                }
+            } else |err| {
+                if (!refused or !std.mem.eql(u8, section.expect.kind, internetdata.kindName(err)) or
+                    internetdata.isRetryable(err) != section.expect.retryable or
+                    diagnostics.status != section.status or harness.stub.callCount() != 2)
+                {
+                    std.debug.print("unreadable/{s}: {t}, {d} requests, status {?d}\n", .{
+                        case.name, err, harness.stub.callCount(), diagnostics.status,
+                    });
+                    wrong = error.TestExpectedEqual;
+                }
+            }
+        }
+    }
+    if (wrong) |err| return err;
+}
+
 test "a bogon is answered locally in the widest shape" {
     const gpa = std.testing.allocator;
     const data = try corpus.load(gpa);

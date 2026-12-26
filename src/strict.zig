@@ -3,13 +3,13 @@
 //! `std.json` reads `"600"` into an integer member as 600, from a token stream
 //! and from a `Value` alike, and no `ParseOptions` field turns that off. A date
 //! stays a string here, so any string would pass for one, a sample row is a
-//! `Value`, so any JSON would pass for one, and a member the spec requires but a
+//! `Value`, so any JSON would pass for one, a member the spec requires but a
 //! struct gives a default (so a caller can still build one by hand) reads as
-//! that default when the wire leaves it out, or as null when the wire sends a
-//! null the spec does not allow. The other SDKs refuse all of these as an answer
-//! they cannot read, so an answer is parsed into a `Value` first, checked
-//! against `T` with a comptime walk, and only then is `T` built from that
-//! `Value`.
+//! that default when the wire leaves it out, and a null on an optional member
+//! reads as if the wire had left it out. The other SDKs refuse all of these as
+//! an answer they cannot read, so an answer is parsed into a `Value` first,
+//! checked against `T` with a comptime walk, and only then is `T` built from
+//! that `Value`.
 
 const std = @import("std");
 
@@ -22,12 +22,15 @@ const Value = std.json.Value;
 
 /// `T` from `body`, or `error.WrongType` when a member `T` declares a number
 /// holds a JSON string, a date is not in the form the spec names, a sample row
-/// is not an object, or a member the spec requires is missing or null where the
-/// spec allows no null, at any depth. Any other way `body` fails to be a `T`
-/// is the error `std.json` gives for it.
+/// is not an object, a member the spec requires is missing, or a lookup's
+/// answer holds a null where the spec allows none, at any depth. Any other way
+/// `body` fails to be a `T` is the error `std.json` gives for it.
 pub fn parseLeaky(comptime T: type, arena: Allocator, body: []const u8, options: std.json.ParseOptions) !T {
     const value = try std.json.parseFromSliceLeaky(Value, arena, body, .{});
-    if (!conforms(T, value)) return error.WrongType;
+    // In a lookup's answer a member may be left out, and is null only where
+    // `rules` says the spec marks it nullable.
+    const no_nulls = T == lookup.Answer or T == lookup.AsnAnswer or T == lookup.DomainAnswer;
+    if (!conforms(T, value, no_nulls)) return error.WrongType;
     return std.json.parseFromValueLeaky(T, arena, value, options);
 }
 
@@ -43,36 +46,27 @@ const Form = enum {
 
 /// What the spec says of one member that its Zig type does not: its form,
 /// whether the wire must carry it though the struct gives it a default, so a
-/// caller can still build one by hand, and whether it must not be null though
-/// its type is optional, since the spec does not mark it nullable.
+/// caller can still build one by hand, and whether it may be null in a lookup's
+/// answer, where no other member may.
 ///
 /// `scripts/check-spec.sh` reads the `required` rows: a member with a default
 /// counts as required there only when a row here makes the decoder require it.
-const Entry = struct { T: type, name: []const u8, required: bool = false, non_null: bool = false, form: ?Form = null };
+const Entry = struct { T: type, name: []const u8, required: bool = false, nullable: bool = false, form: ?Form = null };
 
 /// Every member the spec says more of than its type does, by the struct that
-/// holds it. A re-pin that adds a date, or a required member a caller's struct
-/// literal must not be made to name, adds it here, `non_null` too where its
-/// type is optional and the spec does not mark it nullable.
+/// holds it. A re-pin that adds a date, a required member a caller's struct
+/// literal must not be made to name, or a nullable member of a lookup's answer
+/// adds it here.
 const rules = [_]Entry{
     // Required since spec 2026.11.20, after they were public as optional types:
     // they stay `?[]const u8 = null` until a major, so a caller's struct literal
     // still builds, and the decoder refuses an answer without them.
-    .{ .T = lookup.Asn, .name = "country", .required = true, .non_null = true },
-    .{ .T = lookup.Asn, .name = "rpki_status", .required = true, .non_null = true },
-    // Members an answer leaves out when it has the basics only, so they read null; the
-    // spec marks none nullable, so a null the wire sends is still refused.
-    .{ .T = lookup.Answer, .name = "is_bot", .non_null = true },
-    .{ .T = lookup.Answer, .name = "is_carrier", .non_null = true },
-    .{ .T = lookup.Answer, .name = "is_satellite", .non_null = true },
-    .{ .T = lookup.Answer, .name = "is_ssh", .non_null = true },
-    .{ .T = lookup.Answer, .name = "is_smtp", .non_null = true },
-    .{ .T = lookup.Answer, .name = "is_web", .non_null = true },
-    .{ .T = lookup.Answer, .name = "is_dns_resolver", .non_null = true },
-    .{ .T = lookup.Answer, .name = "is_bittorrent", .non_null = true },
-    .{ .T = lookup.Answer, .name = "company", .non_null = true },
-    .{ .T = lookup.Answer, .name = "abuse", .non_null = true },
-    .{ .T = lookup.Asn, .name = "type", .non_null = true },
+    .{ .T = lookup.Asn, .name = "country", .required = true },
+    .{ .T = lookup.Asn, .name = "rpki_status", .required = true },
+    // The only members of a lookup's answer the spec marks nullable: a place
+    // that moves has no point.
+    .{ .T = lookup.PlaceDetail, .name = "latitude", .nullable = true },
+    .{ .T = lookup.PlaceDetail, .name = "longitude", .nullable = true },
     // Seen days, `format: date` since spec 2026.11.23: still strings, held to the form.
     .{ .T = lookup.ClassDetail, .name = "last_seen", .form = .date },
     .{ .T = lookup.ProxyDetail, .name = "first_seen", .form = .date },
@@ -117,7 +111,7 @@ comptime {
             @compileError(@typeName(entry.T) ++ " has no member " ++ entry.name);
         }
         // Any other type refuses a null by itself.
-        if (entry.non_null and @typeInfo(@FieldType(entry.T, entry.name)) != .optional) {
+        if (entry.nullable and @typeInfo(@FieldType(entry.T, entry.name)) != .optional) {
             @compileError(@typeName(entry.T) ++ "." ++ entry.name ++ " is not optional");
         }
     }
@@ -133,12 +127,13 @@ fn entryFor(comptime T: type, comptime name: []const u8) ?Entry {
     return null;
 }
 
-/// Whether `value` holds nothing `std.json` would read into a wrong `T`. Every
-/// other mismatch is left to `std.json`, which refuses it.
-fn conforms(comptime T: type, value: Value) bool {
+/// Whether `value` holds nothing `std.json` would read into a wrong `T`, nor,
+/// with `no_nulls`, a null member the spec does not mark nullable. Every other
+/// mismatch is left to `std.json`, which refuses it.
+fn conforms(comptime T: type, value: Value, comptime no_nulls: bool) bool {
     switch (@typeInfo(T)) {
         .int, .float => return value != .string,
-        .optional => |optional| return value == .null or conforms(optional.child, value),
+        .optional => |optional| return value == .null or conforms(optional.child, value, no_nulls),
         .pointer => |pointer| {
             if (pointer.size != .slice) return true;
             // `std.json` reads an array of byte values into a string member
@@ -148,7 +143,7 @@ fn conforms(comptime T: type, value: Value) bool {
                 .array => |array| array,
                 else => return true,
             };
-            for (array.items) |item| if (!conforms(pointer.child, item)) return false;
+            for (array.items) |item| if (!conforms(pointer.child, item, no_nulls)) return false;
             return true;
         },
         .@"struct" => {
@@ -158,7 +153,7 @@ fn conforms(comptime T: type, value: Value) bool {
             };
             if (comptime isArrayHashMap(T)) {
                 const Member = MapValue(T);
-                for (object.values()) |member| if (!conforms(Member, member)) return false;
+                for (object.values()) |member| if (!conforms(Member, member, no_nulls)) return false;
                 return true;
             }
             if (comptime std.meta.hasFn(T, "jsonParseFromValue")) return true;
@@ -167,11 +162,11 @@ fn conforms(comptime T: type, value: Value) bool {
             inline for (comptime std.meta.fieldNames(T)) |name| {
                 const entry = comptime entryFor(T, name);
                 const required = comptime if (entry) |e| e.required else false;
-                const non_null = comptime if (entry) |e| e.non_null else false;
+                const nullable = comptime if (entry) |e| e.nullable else false;
                 const form: ?Form = comptime if (entry) |e| e.form else null;
                 if (object.get(name)) |member| {
-                    if (non_null and member == .null) return false;
-                    if (!conforms(@FieldType(T, name), member)) return false;
+                    if (no_nulls and !nullable and member == .null) return false;
+                    if (!conforms(@FieldType(T, name), member, no_nulls)) return false;
                     if (form) |given| if (!follows(given, member)) return false;
                 } else if (required) {
                     return false;

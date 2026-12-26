@@ -1130,6 +1130,43 @@ test "a paid flag present as a string, a number or null is still refused" {
     }
 }
 
+test "a null on any member of a lookup's answer is refused, at any depth, but a place's point" {
+    const gpa = std.testing.allocator;
+    inline for (.{
+        "\"is_hosting\":null",
+        "\"cap_reached\":null",
+        "\"user_agent\":null",
+        "\"vpn\":null",
+        "\"web\":null",
+        "\"vpn\":{\"provider\":null}",
+        "\"pubproxy\":{\"protocols\":null}",
+        "\"bot\":{\"verified\":null}",
+        "\"company\":{\"name\":\"n\",\"domain\":\"d\",\"type\":null}",
+        "\"place\":{\"region\":null}",
+    }) |member| {
+        try std.testing.expectError(error.Malformed, parseServed(Answer, gpa, withMember(member)));
+    }
+    const moving = try parseServed(Answer, gpa, withMember("\"place\":{\"latitude\":null,\"longitude\":null}"));
+    defer moving.deinit();
+    try std.testing.expect(moving.value.place.?.latitude == null);
+
+    const as = "{\"asn\":9009,\"name\":\"\",\"country\":\"\",\"registry\":\"\",\"allocated\":\"\",\"domain\":\"\"";
+    inline for (.{ "\"type\":null", "\"whois\":null", "\"rank\":null", "\"upstreams\":null", "\"cap_reached\":null" }) |member| {
+        try std.testing.expectError(error.Malformed, parseServed(AsnAnswer, gpa, as ++ "," ++ member ++ "}"));
+    }
+    const domain = "{\"domain\":\"example.com\",\"is_registered\":true,\"has_a\":true,\"has_aaaa\":false," ++
+        "\"has_mx\":false,\"has_ns\":false,\"has_cname\":false";
+    inline for (.{
+        "\"is_disposable\":null",
+        "\"web\":null",
+        "\"ip_ranges\":{\"domain\":\"\",\"redirects_to\":\"\",\"total\":1,\"ipv4\":1,\"ranges\":[],\"domains\":null}",
+        "\"ip_ranges\":{\"domain\":\"\",\"redirects_to\":\"\",\"total\":1,\"ipv4\":1," ++
+            "\"ranges\":[{\"range\":\"\",\"name\":\"\",\"country\":\"\",\"domain\":null}]}",
+    }) |member| {
+        try std.testing.expectError(error.Malformed, parseServed(DomainAnswer, gpa, domain ++ "," ++ member ++ "}"));
+    }
+}
+
 test "an answer without asn.type reads it null, and a wrong type or a null is still refused" {
     const gpa = std.testing.allocator;
     const body = try std.mem.replaceOwned(u8, gpa, basics ++ "}", "\"type\":\"\",", "");
