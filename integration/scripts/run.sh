@@ -8,6 +8,7 @@
 #   ./scripts/run.sh
 #   SDK_LOCAL_PATH=.. ./scripts/run.sh    # verify this suite before a tag exists
 #                                         (relative to this package)
+#   SDK_REPO_URL=http://... ./scripts/run.sh   # rehearse a tag from a stand-in
 #
 # Zig has no central registry, so a RELEASE IS A GIT TAG: `zig fetch` resolves
 # one straight from the repository. That makes two conditions meaningful rather
@@ -16,7 +17,8 @@
 #   1. No tag in the declared range exists. Before the first release there is
 #      nothing published to test, and unlike an interpreted language a Zig test
 #      naming a method that version does not have will not COMPILE, so this gate
-#      covers the whole suite rather than one test.
+#      covers the whole suite rather than one test. Only a host that answered can
+#      say so: one that cannot be reached fails the run.
 #   2. The staging key is missing or EMPTY, which the database tests skip from
 #      inside so the reason lands in the test output rather than only here. The
 #      OAuth checks carry no key and run regardless.
@@ -28,7 +30,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-REPO_URL="https://github.com/internetdata/sdk-zig"
+PUBLISHED_URL="https://github.com/internetdata/sdk-zig"
+# Where the tags come from. Anything but the published repository is a
+# rehearsal, which every line naming the source says, and which CI refuses.
+REPO_URL="${SDK_REPO_URL:-$PUBLISHED_URL}"
 # The major this suite is written against, from the release its newest check
 # needs (src/lookup.zig, 3.4.0: a basics answer holds is_place and place null).
 # Read by hand rather than parsed out of a manifest: the gate has to run before
@@ -44,6 +49,14 @@ function main() {
     # actually in, so without this the resolver gate would only ever be seen
     # taking its skip path - and a gate seen only skipping is not a gate.
     selfTestGate
+
+    if [ "$REPO_URL" != "$PUBLISHED_URL" ] ; then
+        if [ "${GITHUB_ACTIONS:-}" = "true" ] ; then
+            echo "FAILED: SDK_REPO_URL names ${REPO_URL}, which is not the published repository" >&2
+            exit 1
+        fi
+        echo "==> REHEARSAL: tags from ${REPO_URL}, NOT the published ${PUBLISHED_URL}."
+    fi
 
     local versions="" newest=""
     if [ -n "$LOCAL_PATH" ] ; then
@@ -83,6 +96,7 @@ function main() {
     else
         zigRun fetch --save=internetdata "git+${REPO_URL}#v${newest}"
         assertFromATag "$newest"
+        assertTheTagsCommit "$newest"
     fi
 
     zigRun build test
@@ -94,7 +108,7 @@ function main() {
 # mean the same thing here.
 function publishedVersions() {
     local refs tag
-    refs="$(git ls-remote --tags --refs "$REPO_URL" 2>/dev/null || true)"
+    refs="$(publishedRefs)" || return 1
     # Not a pipeline: a `while` whose last iteration skips a tag exits non-zero,
     # which `set -e` would read as the lookup itself having failed.
     while read -r tag ; do
@@ -103,6 +117,27 @@ function publishedVersions() {
         fi
     done < <(printf '%s\n' "$refs" | sed -n 's#.*refs/tags/v\{0,1\}\([0-9]\+\.[0-9]\+\.[0-9]\+\)$#\1#p')
     return 0
+}
+
+# The repository's tags as `git ls-remote` lists them, and nothing for a
+# repository the host does not have. git fails alike for that and for a host it
+# cannot reach, so the host is asked over HTTP first: GitHub answers 401 for a
+# repository it will not show, and 404 is what it means elsewhere.
+function publishedRefs() {
+    local status
+    status="$(curl -sSL --retry 2 --connect-timeout 20 --max-time 60 -o /dev/null -w '%{http_code}' \
+        "${REPO_URL}/info/refs?service=git-upload-pack")" || {
+        echo "FAILED: ${REPO_URL} could not be reached, so what it publishes is unknown" >&2
+        return 1
+    }
+    case "$status" in
+        200) GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$REPO_URL" ;;
+        401 | 404) ;;
+        *)
+            echo "FAILED: ${REPO_URL} answered ${status}, so what it publishes is unknown" >&2
+            return 1
+            ;;
+    esac
 }
 
 function inRange() {
@@ -156,6 +191,24 @@ function assertFromATag() {
     fi
     echo "==> resolved sdk-zig v${want} from ${REPO_URL}"
     return 0
+}
+
+# The commit `zig fetch` resolved the tag to, which `--save' records after the
+# `#', has to be the one the repository serves for that tag now, and the hash
+# that pins the fetched tree is printed beside it: together they say exactly
+# which artifact the suite is about to build against.
+function assertTheTagsCommit() {
+    local want="$1" resolved served hash
+    resolved="$(grep -o "git+${REPO_URL}?ref=v${want}#[0-9a-f]\{40\}" build.zig.zon | head -1 | sed 's/.*#//')"
+    served="$(git ls-remote --tags "$REPO_URL" "refs/tags/v${want}" "refs/tags/v${want}^{}" |
+        sort -k2 | tail -1 | cut -f1)"
+    hash="$(sed -n 's/.*\.hash = "\([^"]*\)".*/\1/p' build.zig.zon)"
+    if [ -z "$resolved" ] || [ "$resolved" != "$served" ] ; then
+        echo "FAILED: zig fetch resolved v${want} to '${resolved}', where ${REPO_URL} serves" \
+            "'${served}' for it" >&2
+        exit 1
+    fi
+    echo "==> v${want} is ${served} at ${REPO_URL}, fetched as ${hash}"
 }
 
 # Proves assertFromATag both accepts and REFUSES, on synthetic manifests, every
@@ -251,6 +304,7 @@ function reportKey() {
         echo "==> INTERNETDATA_STAGING_KEY is set"
     else
         notice "INTERNETDATA_STAGING_KEY is not set: every database test skips from inside the suite"
+        echo "==> INTERNETDATA_STAGING_KEY is not set: every database test skips"
     fi
 }
 
