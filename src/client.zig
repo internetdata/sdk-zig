@@ -201,9 +201,9 @@ pub const Client = struct {
             .io = io,
             .transport = .{
                 .http = .{ .allocator = gpa, .io = io },
-                .base_url = owned_base_url,
-                .oauth_base_url = oauth_base_url,
-                .authorization = authorization,
+                .base_url = .of(owned_base_url),
+                .oauth_base_url = .of(oauth_base_url),
+                .authorization = if (authorization) |value| .of(value) else null,
             },
             .cache = cache,
             .concurrency = options.concurrency,
@@ -214,10 +214,10 @@ pub const Client = struct {
 
     pub fn deinit(self: *Client) void {
         self.transport.deinit();
-        self.gpa.free(self.transport.base_url);
-        self.gpa.free(self.transport.oauth_base_url);
+        self.gpa.free(self.transport.base_url.slice());
+        self.gpa.free(self.transport.oauth_base_url.slice());
         if (self.transport.authorization) |value| {
-            self.gpa.free(value);
+            self.gpa.free(value.slice());
         }
         if (self.cache) |*cache| {
             cache.deinit();
@@ -1249,7 +1249,7 @@ test "a client builds with no key, an empty one, or a blank one" {
     for ([_]?[]const u8{ null, "", "  " }) |api_key| {
         var client = try Client.init(gpa, threaded.io(), .{ .api_key = api_key });
         defer client.deinit();
-        try std.testing.expectEqual(@as(?[]const u8, null), client.transport.authorization);
+        try std.testing.expect(client.transport.authorization == null);
     }
 }
 
@@ -1260,6 +1260,6 @@ test "oauth goes to the apex of the default host" {
 
     var client = try Client.init(gpa, threaded.io(), .{});
     defer client.deinit();
-    try std.testing.expectEqualStrings("https://api.internetdata.io", client.transport.base_url);
-    try std.testing.expectEqualStrings("https://internetdata.io", client.transport.oauth_base_url);
+    try std.testing.expectEqualStrings("https://api.internetdata.io", client.transport.base_url.slice());
+    try std.testing.expectEqualStrings("https://internetdata.io", client.transport.oauth_base_url.slice());
 }

@@ -892,7 +892,7 @@ test "the OAuth host is the base URL apex, and any other base URL as given, as t
     for (cases) |case| {
         var client = try internetdata.Client.init(gpa, harness.io(), .{ .base_url = case.baseUrl });
         defer client.deinit();
-        std.testing.expectEqualStrings(case.apex, client.transport.oauth_base_url) catch |err| {
+        std.testing.expectEqualStrings(case.apex, client.transport.oauth_base_url.slice()) catch |err| {
             std.debug.print("{s}\n", .{case.baseUrl});
             return err;
         };
@@ -904,7 +904,7 @@ test "the OAuth host is the base URL apex, and any other base URL as given, as t
             std.debug.print("{s}: {s}\n", .{ case.baseUrl, url });
             return err;
         };
-        try std.testing.expectEqualStrings(std.mem.trimEnd(u8, case.baseUrl, "/"), client.transport.base_url);
+        try std.testing.expectEqualStrings(std.mem.trimEnd(u8, case.baseUrl, "/"), client.transport.base_url.slice());
     }
     try std.testing.expectEqual(0, harness.stub.callCount());
 }

@@ -321,19 +321,34 @@ pub fn sendOauth(
     }
 }
 
+/// Text `{any}` writes as an address rather than as its bytes, so a dumped
+/// client shows neither the API key nor a login in the base URL.
+pub const Secret = struct {
+    ptr: [*]const u8,
+    len: usize,
+
+    pub fn of(text: []const u8) Secret {
+        return .{ .ptr = text.ptr, .len = text.len };
+    }
+
+    pub fn slice(self: Secret) []const u8 {
+        return self.ptr[0..self.len];
+    }
+};
+
 /// Every request the library makes: the GET operations, the batch POST and the
 /// OAuth requests.
 pub const Transport = struct {
     http: std.http.Client,
     /// Without a trailing slash.
-    base_url: []const u8,
+    base_url: Secret,
     /// Where the OAuth requests go: the apex of `base_url`'s host, since the
     /// authorization server is mounted there rather than on the API host.
-    oauth_base_url: []const u8,
+    oauth_base_url: Secret,
     // `Authorization: Bearer <key>`, built once and owned, so a caller is free
     // to drop the key it passed in. Null when the client holds no key, and the
     // header is then left off entirely rather than sent empty.
-    authorization: ?[]const u8,
+    authorization: ?Secret,
 
     /// A response body may not exceed this. The largest thing the API answers
     /// with is an AS's lookup or a metadata document; anything at this size is a
@@ -398,7 +413,7 @@ pub const Transport = struct {
         oauth: OauthRequest,
         diag: *Diagnostics,
     ) errors.OauthCallError![]u8 {
-        const url = try joinUrl(gpa, self.oauth_base_url, oauth.path, &.{});
+        const url = try joinUrl(gpa, self.oauth_base_url.slice(), oauth.path, &.{});
         defer gpa.free(url);
         const uri = std.Uri.parse(url) catch |err| return fail(diag, err);
         var request = self.http.request(oauth.method, uri, .{
@@ -523,7 +538,7 @@ pub const Transport = struct {
     /// here, before anything is sent, because `Client.init`'s error set has no
     /// member for it.
     fn authorizationHeader(self: *const Transport, diag: *Diagnostics) CallError!std.http.Client.Request.Headers.Value {
-        const value = self.authorization orelse return .omit;
+        const value = (self.authorization orelse return .omit).slice();
         for (value) |c| {
             if (c < 0x20 or c == 0x7f) {
                 diag.setMessage("the API key holds a control character");
@@ -595,7 +610,7 @@ pub const Transport = struct {
         path: []const u8,
         query: []const Param,
     ) Allocator.Error![]u8 {
-        return joinUrl(gpa, self.base_url, path, query);
+        return joinUrl(gpa, self.base_url.slice(), path, query);
     }
 
     /// std takes a request whose write failed for one never sent, and `deinit`
@@ -942,6 +957,17 @@ pub fn oauthBaseUrl(gpa: Allocator, base_url: []const u8) Allocator.Error![]u8 {
     // and `api.` and `api-` are both the four characters dropped.
     const start = @intFromPtr(host.ptr) - @intFromPtr(base_url.ptr);
     return std.mem.concat(gpa, u8, &.{ base_url[0..start], base_url[start + 4 ..] });
+}
+
+/// `url` in two parts that leave out the `user:password@` of its authority,
+/// which a link handed to a browser must not carry. No request carries it
+/// either: the `Authorization` header is the API key's or left off.
+pub fn withoutLogin(url: []const u8) [2][]const u8 {
+    const scheme_end = std.mem.indexOf(u8, url, "://") orelse return .{ url, "" };
+    const start = scheme_end + 3;
+    const end = std.mem.indexOfAnyPos(u8, url, start, "/?#") orelse url.len;
+    const at = std.mem.lastIndexOfScalar(u8, url[start..end], '@') orelse return .{ url, "" };
+    return .{ url[0..start], url[start + at + 1 ..] };
 }
 
 /// Percent-encodes everything outside the unreserved set, so a database ID that
