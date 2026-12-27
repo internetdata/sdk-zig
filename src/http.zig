@@ -513,6 +513,11 @@ pub const Transport = struct {
                 diag.setMessage("the redirect carried no Location header");
                 return error.ServerError;
             }
+            // The message never holds the link: its query is its signature.
+            if (!fetchable(location)) {
+                diag.setMessage("the redirect's Location is not a whole http or https URL");
+                return error.ServerError;
+            }
             return try gpa.dupe(u8, location);
         }
         if (status >= 200 and status < 300) {
@@ -526,6 +531,15 @@ pub const Transport = struct {
             diag.setMessage(message);
         }
         return errors.classify(status, retry_after.present);
+    }
+
+    /// Whether `link` is a whole http or https URL, which `download` or a
+    /// caller's own downloader can fetch. A relative one names no host.
+    fn fetchable(link: []const u8) bool {
+        var unused: Diagnostics = .{};
+        const uri = parseUrl(link, &unused) catch return false;
+        return uri.host != null and (std.ascii.eqlIgnoreCase(uri.scheme, "http") or
+            std.ascii.eqlIgnoreCase(uri.scheme, "https"));
     }
 
     fn open(self: *Transport, url: []const u8, diag: *Diagnostics) CallError!std.http.Client.Request {

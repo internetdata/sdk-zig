@@ -142,7 +142,8 @@ pub const DatabaseApi = struct {
     /// to gigabytes, hand it to a downloader, or pass it on WITHOUT passing on
     /// the API key. The link is presigned and so authorizes itself. It only has
     /// to be valid when a transfer starts, so one already running isn't cut off
-    /// when it lapses.
+    /// when it lapses. A redirect to anything but a whole http or https URL
+    /// fails with `error.ServerError`, retried.
     pub fn downloadUrl(
         self: DatabaseApi,
         id: []const u8,
