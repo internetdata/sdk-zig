@@ -536,10 +536,20 @@ pub const Transport = struct {
     /// Whether `link` is a whole http or https URL, which `download` or a
     /// caller's own downloader can fetch. A relative one names no host.
     fn fetchable(link: []const u8) bool {
-        var unused: Diagnostics = .{};
-        const uri = parseUrl(link, &unused) catch return false;
-        return uri.host != null and (std.ascii.eqlIgnoreCase(uri.scheme, "http") or
-            std.ascii.eqlIgnoreCase(uri.scheme, "https"));
+        const colon = std.mem.indexOf(u8, link, "://") orelse return false;
+        const scheme = link[0..colon];
+        if (!std.ascii.eqlIgnoreCase(scheme, "http") and !std.ascii.eqlIgnoreCase(scheme, "https")) {
+            return false;
+        }
+        // The authority alone is parsed, less an empty port, which RFC 3986
+        // allows and std refuses. Nothing past it can fail to parse.
+        const end = std.mem.indexOfAnyPos(u8, link, colon + 3, "/?#") orelse link.len;
+        const authority = std.mem.trimEnd(u8, link[colon + 1 .. end], ":");
+        const uri = std.Uri.parseAfterScheme(scheme, authority) catch return false;
+        const host = uri.host orelse return false;
+        return switch (host) {
+            .raw, .percent_encoded => |text| text.len <= Io.net.HostName.max_len,
+        };
     }
 
     fn open(self: *Transport, url: []const u8, diag: *Diagnostics) CallError!std.http.Client.Request {

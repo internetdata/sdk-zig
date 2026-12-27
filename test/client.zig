@@ -1313,6 +1313,7 @@ test "a whole http URL is handed back by downloadUrl as served" {
         "HTTPS://s3.example.test/file?sig=1",
         "http://[2606:4700::1]:9000/file?sig=1",
         "https://my_bucket.s3.example.test:443/file?sig=1",
+        "https://s3.example.test:/file?sig=1",
     }) |link| {
         errdefer std.debug.print("{s}\n", .{link});
         const harness = try Harness.start(gpa);
