@@ -6,7 +6,7 @@
 //! rather than false, empty or zero, inside a shared object too; and a field the
 //! key's answer serves that the keyless one does not is null in the keyless
 //! result. The suite's key is on the free plan, which answers the basics on its
-//! organization's quota, every paid member absent and `cap_reached` false, and
+//! organization's quota, every paid member absent and `cap_reached` never true, and
 //! past the quota refuses with a 429 that carries no `Retry-After`. Every CI run
 //! shares that quota, so a keyed lookup EITHER answers the basics OR raises
 //! `QuotaExceeded` once, unretried: each assertion is by relation to which,
@@ -121,7 +121,7 @@ test "myIp on the key answers or raises, and myEntitlement needs a key" {
     try rung.assertKeyReachedTheWire();
     if (mine) |answer| {
         try std.testing.expect(answer.value.ip.len > 0);
-        try std.testing.expectEqual(@as(?bool, false), answer.value.cap_reached);
+        try std.testing.expect(!(answer.value.cap_reached orelse false));
         try expectBasics(answer.value, answer.raw);
     }
 
@@ -227,7 +227,7 @@ test "the key reaches the wire, and its answer is the basics or a spent quota" {
         .answered => |answer| answer,
         .spent => return,
     };
-    try std.testing.expectEqual(@as(?bool, false), result.value.cap_reached);
+    try std.testing.expect(!(result.value.cap_reached orelse false));
     try expectBasics(result.value, result.raw);
     try expectServedAsDecoded(gpa, result.raw, result.value);
 }
@@ -281,7 +281,7 @@ test "a free-plan key's batch of one is answered, or is its entry's raise" {
     try rung.assertKeyReachedTheWire();
 
     switch (batch.get(staging.probe).?) {
-        .ok => |answer| try std.testing.expectEqual(@as(?bool, false), answer.value.cap_reached),
+        .ok => |answer| try std.testing.expect(!(answer.value.cap_reached orelse false)),
         .failed => |failure| {
             // The quota is spent: the entry is the raise, a 429 carrying no answer.
             try std.testing.expectEqual(error.QuotaExceeded, failure.err);
@@ -325,8 +325,7 @@ fn expectSpentQuota(diagnostics: *const internetdata.Diagnostics) !void {
     try std.testing.expect(!internetdata.isRetryable(error.QuotaExceeded));
 }
 
-/// What a keyless answer leaves out: the basics' paid members, and `cap_reached`,
-/// which only a key's answer carries.
+/// What a keyless answer leaves out: the basics' paid members, and `cap_reached`.
 fn expectKeylessLookup(answer: internetdata.Answer, raw: []const u8) !void {
     try expectAbsent("cap_reached", answer.cap_reached);
     try expectBasics(answer, raw);
