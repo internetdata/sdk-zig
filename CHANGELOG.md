@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.5.1 - 2026-12-27
+
+### Fixes
+
+- Fail a download link that is no whole http or https URL as a server error ([`034f78d`](https://github.com/internetdata/sdk-zig/commit/034f78d173931745877867db3e017eed5f567d78))
+- Keep a batch entry's error from repeating text that is no address ([`860ea9a`](https://github.com/internetdata/sdk-zig/commit/860ea9a749a6e9628a5d271caf9a16f69dbcbd54))
+
 ## 3.5.0 - 2026-12-26
 
 ### Features
