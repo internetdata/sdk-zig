@@ -123,10 +123,10 @@ pub const Answer = struct {
     /// address bears it out; on a paid plan that includes it, and only when one was
     /// sent. A bogon is answered locally and never carries one.
     user_agent: ?UserAgentVerdict = null,
-    /// On every answer, false: a key past its organization's quota, or a paid
-    /// key's overage cap, is refused with a 429 rather than answered, and the
-    /// member stays for the clients that read it. A lookup that reads a true one
-    /// raises `error.QuotaExceeded`.
+    /// Deprecated: no longer returned, so it reads null. A key past its
+    /// organization's quota, or a paid key's overage cap, is refused with a 429
+    /// rather than answered. A lookup that reads a true one still raises
+    /// `error.QuotaExceeded`, and the member stays until the next major version.
     cap_reached: ?bool = null,
 };
 
@@ -155,6 +155,10 @@ pub const ProxyDetail = struct {
     hits: ?i64 = null,
     hits_days_pct: ?i64 = null,
     providers_num: ?i64 = null,
+    /// How the address matched: `address` (this address itself) or `block`
+    /// (another address in its IPv6 /64), on the residential and mobile proxy
+    /// details only. A string, so a value added later does not fail the answer.
+    match: ?[]const u8 = null,
 };
 
 /// ISP Proxy IP: a proxy server in a datacenter, on address space an internet

@@ -211,6 +211,8 @@ pub const VocabularyCase = struct {
     name: []const u8,
     why: ?[]const u8 = null,
     call: []const u8,
+    /// What a `lookup` case asks about.
+    target: ?[]const u8 = null,
     answer: std.json.Value,
     expect: std.json.ArrayHashMap(std.json.Value),
 };

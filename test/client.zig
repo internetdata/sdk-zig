@@ -2043,6 +2043,9 @@ const wrong_answers = [_]Case{
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"country\":\"AU\"", .to = "\"country\":[]" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"first_seen\":\"2026-08-12\"", .to = "\"first_seen\":[]" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"confidence\":\"high\"", .to = "\"confidence\":[104]" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"resproxy\":{\"match\":1}," },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"resproxy\":{\"match\":null}," },
+    .{ .path = "/myip", .body = lookup_ok, .from = "\"relay\":{},", .to = "\"relay\":{},\"mobproxy\":{\"match\":[97]}," },
     .{ .path = "/asn/9009", .body = asn_ok, .from = "\"name\":\"n\"", .to = "\"name\":[110]" },
     .{ .path = "/domain/example.com", .body = domain_ok, .from = "[\"rip.example\"]", .to = "[[114]]" },
     .{ .path = "/api/v1/entitlement", .body = entitlement_ok, .from = "\"org_id\":\"o\"", .to = "\"org_id\":[111]" },
@@ -2449,6 +2452,37 @@ test "an ISP proxy answer reads its own row with no counts, a new confidence as 
     try std.testing.expect(bogon.value.ispproxy != null);
     try std.testing.expect(bogon.value.ispproxy.?.provider == null);
     try std.testing.expectEqual(4, harness.stub.callCount());
+}
+
+test "a residential or mobile proxy says how it matched, a new value as served, and a datacenter proxy never does" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const rows =
+        \\"resproxy":{"provider":"r","match":"address"},"mobproxy":{"provider":"m","match":"block"},"dcproxy":{"provider":"d"}
+    ;
+    try harness.stub.route("/1.1.1.1", .{ .body = try lookupBody(harness, "1.1.1.1", rows) });
+    try harness.stub.route("/8.8.8.8", .{ .body = try lookupBody(harness, "8.8.8.8", "\"resproxy\":{\"match\":\"range\"}") });
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+
+    const answer = try client.lookup("1.1.1.1");
+    defer answer.deinit();
+    try std.testing.expectEqualStrings("address", answer.value.resproxy.?.match.?);
+    try std.testing.expectEqualStrings("block", answer.value.mobproxy.?.match.?);
+    try std.testing.expectEqual(@as(?[]const u8, null), answer.value.dcproxy.?.match);
+
+    const later = try client.lookup("8.8.8.8");
+    defer later.deinit();
+    try std.testing.expectEqualStrings("range", later.value.resproxy.?.match.?);
+
+    const bogon = try client.lookup("10.0.0.1");
+    defer bogon.deinit();
+    try std.testing.expectEqual(@as(?[]const u8, null), bogon.value.resproxy.?.match);
+
+    // A caller that builds a detail by hand still compiles.
+    const built: internetdata.ProxyDetail = .{ .provider = "p" };
+    try std.testing.expectEqual(@as(?[]const u8, null), built.match);
 }
 
 test "a place answer reads its row, a null point as null and a number as a float, and a bogon and the basics carry the right shape" {

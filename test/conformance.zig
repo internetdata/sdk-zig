@@ -1018,6 +1018,12 @@ test "a vocabulary value the API adds comes back as served" {
             const answer = try client.database().list(.{});
             defer answer.deinit();
             try expectEvery(case, answer.value, "databases.");
+        } else if (std.mem.eql(u8, case.call, "lookup")) {
+            const target = case.target.?;
+            try harness.stub.route(try harness.stub.printed("/{s}", .{target}), .ok(body));
+            const answer = try client.lookup(target);
+            defer answer.deinit();
+            try expectEvery(case, answer.value, null);
         } else if (std.mem.eql(u8, case.call, "listDownloads")) {
             try harness.stub.route("/api/v2/database/downloads", .ok(body));
             const answer = try client.database().downloads(null, .{});
