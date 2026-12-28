@@ -1345,6 +1345,45 @@ test "a login in the base URL is not in the link for a browser, and breaks no ca
     try std.testing.expectEqualStrings("", harness.stub.seen()[0].authorization);
 }
 
+// std writes a URL's login as `Basic` unless the request says otherwise, so a
+// key beside one has to be the only credential sent.
+test "a key beside a login in the base URL goes alone, on every request to the API" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+    try harness.stub.routeLookup("9.9.9.9");
+    try harness.stub.route("/api/v2/database/list", .ok("{\"databases\":[]}"));
+    try support.routeDownload(harness, .ok("file"));
+    var buffer: [64]u8 = undefined;
+    const host = harness.stub.baseUrl(&buffer)["http://".len..];
+    const base_url = try std.mem.concat(gpa, u8, &.{ "http://someone:s3cret@", host });
+    defer gpa.free(base_url);
+    var client = try internetdata.Client.init(gpa, harness.io(), .{ .api_key = "mk_test_1234", .base_url = base_url, .retries = 0 });
+    defer client.deinit();
+
+    (try client.lookup("1.1.1.1")).deinit();
+    var batch = try client.lookupBatch(&.{"9.9.9.9"}, .{});
+    batch.deinit();
+    (try client.database().list(.{})).deinit();
+    gpa.free(try client.database().downloadUrl("bogon_ip_v1", .csvgz, .{}));
+    gpa.free(try client.database().downloadBytes("bogon_ip_v1", .csvgz, .{}));
+
+    const calls = harness.stub.seen();
+    try std.testing.expectEqual(6, calls.len);
+    for (calls) |call| {
+        errdefer std.debug.print("{s} {s}\n", .{ call.method, call.target });
+        const storage = std.mem.eql(u8, call.path, storage_path);
+        var headers: usize = 0;
+        var lines = std.mem.splitSequence(u8, call.head, "\r\n");
+        while (lines.next()) |line| {
+            if (std.ascii.startsWithIgnoreCase(line, "authorization:")) headers += 1;
+        }
+        try std.testing.expectEqual(@as(usize, if (storage) 0 else 1), headers);
+        try std.testing.expectEqualStrings(if (storage) "" else "Bearer mk_test_1234", call.authorization);
+    }
+}
+
 // std asserts on a host name past 255 bytes rather than failing, which ended
 // the process.
 test "a host name too long to resolve fails as Network on every way out" {
