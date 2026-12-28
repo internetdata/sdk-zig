@@ -2,6 +2,17 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.6.0 - 2026-12-28
+
+### Features
+
+- Type how a residential or mobile proxy matched ([`ba2e036`](https://github.com/internetdata/sdk-zig/commit/ba2e036a36ace40edaff55b8416d87712fbf4432))
+
+### Fixes
+
+- Keep over-long batch lines from failing the addresses sent with them ([`79005a4`](https://github.com/internetdata/sdk-zig/commit/79005a45539ceb85a1ff156aa685a64e09f2c74e))
+- Fail a host name the resolver cannot take as `error.Network` too ([`06f1063`](https://github.com/internetdata/sdk-zig/commit/06f1063acfbe20049412f42048bcc0415ff0eec8))
+
 ## 3.5.1 - 2026-12-27
 
 ### Fixes
