@@ -1384,6 +1384,88 @@ test "a key beside a login in the base URL goes alone, on every request to the A
     }
 }
 
+/// Zig 0.17's parser refuses some hosts itself, as `InvalidHostName`, before
+/// the client's own check of them.
+fn expectRefusedHost(want: []const u8, got: []const u8) !void {
+    if (std.mem.eql(u8, got, "InvalidHostName")) return;
+    try std.testing.expectEqualStrings(want, got);
+}
+
+/// Hosts that each ended the process in std's resolver, or its connector, though
+/// none is past 300 bytes.
+const unresolvable_hosts = blk: {
+    const label = @as([63]u8, @splat('a')) ++ ".";
+    const HostCase = struct { host: []const u8, want: []const u8 };
+    break :blk [_]HostCase{
+        .{ .host = label ++ label ++ label ++ @as([62]u8, @splat('a')), .want = "NameTooLong" },
+        .{ .host = label ++ label ++ label ++ label[0..63], .want = "NameTooLong" },
+        .{ .host = "[" ++ @as([300]u8, @splat('a')) ++ "]", .want = "NameTooLong" },
+        .{ .host = "api..example.invalid", .want = "InvalidHostName" },
+        .{ .host = ".example.invalid", .want = "InvalidHostName" },
+        .{ .host = @as([64]u8, @splat('a')) ++ ".invalid", .want = "InvalidHostName" },
+        .{ .host = "api%2E%2Eexample.invalid", .want = "InvalidHostName" },
+        .{ .host = "[a..b]", .want = "InvalidHostName" },
+        .{ .host = "api%00.example.invalid", .want = "InvalidHostName" },
+    };
+};
+
+test "a host name the resolver cannot take fails as Network on every way out" {
+    const gpa = std.testing.allocator;
+    var threaded: Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    for (unresolvable_hosts) |case| {
+        errdefer std.debug.print("{s}\n", .{case.host});
+        const base_url = try std.mem.concat(gpa, u8, &.{ "http://", case.host });
+        defer gpa.free(base_url);
+        var client = internetdata.Client.init(gpa, threaded.io(), .{ .base_url = base_url, .retries = 0 }) catch |err| {
+            try std.testing.expectEqual(error.InvalidBaseUrl, err);
+            continue;
+        };
+        defer client.deinit();
+
+        var diagnostics: internetdata.Diagnostics = .{};
+        const options: internetdata.CallOptions = .{ .diagnostics = &diagnostics };
+        try std.testing.expectError(error.Network, client.lookupWith("1.1.1.1", options));
+        try expectRefusedHost(case.want, diagnostics.message());
+        try std.testing.expectError(error.Network, client.lookupAsnWith(9009, options));
+        try std.testing.expectError(error.Network, client.lookupDomainWith("example.com", options));
+        try std.testing.expectError(error.Network, client.myIpWith(options));
+        try std.testing.expectError(error.Network, client.myEntitlementWith(options));
+        var batch = try client.lookupBatch(&.{"1.1.1.1"}, .{});
+        defer batch.deinit();
+        try std.testing.expectEqual(error.Network, batch.get("1.1.1.1").?.failed.err);
+        try std.testing.expectError(error.Network, client.database().list(options));
+        try std.testing.expectError(error.Network, client.database().downloadUrl("bogon_ip_v1", .csvgz, options));
+        try std.testing.expectError(error.Network, client.oauth().metadata(.{}));
+        try std.testing.expectError(error.Network, client.oauth().revoke("id", "token", .{}));
+    }
+}
+
+test "a download link's host the resolver cannot take fails as Network" {
+    const gpa = std.testing.allocator;
+    for (unresolvable_hosts) |case| {
+        errdefer std.debug.print("{s}\n", .{case.host});
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        const link = try harness.stub.printed("http://{s}/file", .{case.host});
+        const headers = [_]Route.Header{.{ .name = "Location", .value = link }};
+        try harness.stub.route("/api/v2/database/download", .{ .status = 302, .headers = &headers });
+        var client = try harness.client(.{ .retries = 0 });
+        defer client.deinit();
+        var diagnostics: internetdata.Diagnostics = .{};
+        if (client.database().downloadBytes("bogon_ip_v1", .csvgz, .{ .diagnostics = &diagnostics })) |bytes| {
+            gpa.free(bytes);
+            return error.TestExpectedError;
+        } else |err| switch (err) {
+            // A link past 255 bytes of host, or one Zig 0.17's parser refuses,
+            // is refused as it is handed back.
+            error.ServerError => try std.testing.expectEqualStrings("the redirect's Location is not a whole http or https URL", diagnostics.message()),
+            error.Network => try expectRefusedHost(case.want, diagnostics.message()),
+            else => return err,
+        }
+    }
+}
+
 // std asserts on a host name past 255 bytes rather than failing, which ended
 // the process.
 test "a host name too long to resolve fails as Network on every way out" {
