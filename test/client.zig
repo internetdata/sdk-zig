@@ -1128,6 +1128,106 @@ test "a batch of any size is chunked rather than refused" {
     }
 }
 
+/// The longest body `POST /batch` reads.
+const batch_max_bytes = 512 * 1024;
+
+// The API refuses a longer body whole, so a chunk cut by its count alone lost
+// every address sent beside some long junk lines.
+test "over-long batch lines fail no other address" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/batch", .{ .max_body = batch_max_bytes });
+    const arena = harness.stub.arena.allocator();
+    var ips: std.ArrayList([]const u8) = .empty;
+    const good = 940;
+    for (0..good) |i| {
+        const ip = try harness.stub.printed("9.1.{d}.{d}", .{ i / 256, i % 256 });
+        try harness.stub.routeLookup(ip);
+        try ips.append(arena, ip);
+    }
+    for (0..60) |i| {
+        const line = try arena.alloc(u8, 9000);
+        @memset(line, 'x');
+        _ = try std.fmt.bufPrint(line, "junk {d} ", .{i});
+        try ips.append(arena, line);
+    }
+
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+    var batch = try client.lookupBatch(ips.items, .{});
+    defer batch.deinit();
+
+    var answered: usize = 0;
+    for (ips.items[0..good]) |ip| {
+        if (batch.get(ip).? == .ok) answered += 1;
+    }
+    try std.testing.expectEqual(good, answered);
+    try std.testing.expectEqual(2, harness.stub.callCount());
+    for (harness.stub.seen()) |call| {
+        try std.testing.expect(call.body.len <= batch_max_bytes);
+    }
+    for (ips.items, batch.keys()) |ip, key| {
+        try std.testing.expectEqualStrings(ip, key);
+    }
+}
+
+test "a batch entry too long for any request is sent alone, and fails alone" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/batch", .{ .max_body = batch_max_bytes });
+    try harness.stub.routeLookup("1.1.1.1");
+    try harness.stub.routeLookup("9.9.9.9");
+    const long = try harness.stub.arena.allocator().alloc(u8, 600_000);
+    @memset(long, 'x');
+
+    var client = try harness.client(.{ .retries = 2 });
+    defer client.deinit();
+    var batch = try client.lookupBatch(&.{ "1.1.1.1", long, "9.9.9.9" }, .{ .concurrency = 1 });
+    defer batch.deinit();
+
+    try std.testing.expect(batch.get("1.1.1.1").? == .ok);
+    try std.testing.expect(batch.get("9.9.9.9").? == .ok);
+    const failed = batch.get(long).?.failed;
+    try std.testing.expectEqual(error.BadRequest, failed.err);
+    try std.testing.expectEqual(@as(?u16, 413), failed.diagnostics.status);
+    try std.testing.expectEqual(3, harness.stub.callCount());
+}
+
+// A control character takes six bytes in JSON and a byte that is not UTF-8 is
+// sent as U+FFFD, three: an agent counted as it was given would fit a request
+// that the API then refuses.
+test "a batch's agents count toward a request's size as they are sent" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/batch", .{ .max_body = batch_max_bytes });
+    const arena = harness.stub.arena.allocator();
+    var ips: std.ArrayList([]const u8) = .empty;
+    var agents: std.StringHashMapUnmanaged([]const u8) = .empty;
+    defer agents.deinit(gpa);
+    const controls: [150]u8 = @splat(0x01);
+    const unreadable: [300]u8 = @splat(0x80);
+    for (0..700) |i| {
+        const ip = try harness.stub.printed("9.2.{d}.{d}", .{ i / 256, i % 256 });
+        try harness.stub.routeLookup(ip);
+        try ips.append(arena, ip);
+        try agents.put(gpa, ip, if (i % 2 == 0) &controls else &unreadable);
+    }
+
+    var client = try harness.client(.{ .retries = 0, .cache = null });
+    defer client.deinit();
+    var batch = try client.lookupBatch(ips.items, .{ .user_agents = agents });
+    defer batch.deinit();
+
+    for (ips.items) |ip| try std.testing.expect(batch.get(ip).? == .ok);
+    try std.testing.expectEqual(2, harness.stub.callCount());
+    for (harness.stub.seen()) |call| {
+        try std.testing.expect(call.body.len <= batch_max_bytes);
+    }
+}
+
 // Zero would leave nothing to run the chunks, so the whole batch is refused,
 // every address answered with that refusal, before any request.
 test "a per call concurrency below one is refused before any request" {

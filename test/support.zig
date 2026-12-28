@@ -40,6 +40,9 @@ pub const Route = struct {
     /// On `/batch`, sent as it is rather than shaping only the pace of the
     /// answer the stub builds, so a test can serve a chunk no client can read.
     verbatim: bool = false,
+    /// On `/batch`, a longer request body is refused with a 413, as the API
+    /// refuses one.
+    max_body: ?usize = null,
     /// Leaves out `Connection: close` and keeps the connection open after the
     /// answer until teardown, as an origin that keeps connections alive does.
     keep_alive: bool = false,
@@ -319,6 +322,11 @@ fn serve(self: *Stub, stream: Io.net.Stream) void {
         answer.stall = pace.stall;
         answer.stall_after = pace.stall_after;
         answer.trickle = pace.trickle;
+    }
+    if (found) |limited| {
+        if (limited.max_body) |max| {
+            if (body.len > max) answer = .{ .status = 413, .body = "{\"error\":\"request body too large\"}" };
+        }
     }
     writeResponse(self, stream, answer) catch {};
     if (answer.reset) {

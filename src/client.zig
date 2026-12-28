@@ -27,6 +27,13 @@ pub const default_base_url = "https://api.internetdata.io";
 /// in chunks of this size.
 const batch_max: usize = 1000;
 
+/// The longest body `POST /batch` reads: a longer one is refused whole, with a
+/// 413.
+const batch_max_bytes: usize = 512 * 1024;
+
+/// A batch's body before any entry is in it.
+const batch_envelope = "{\"ips\":[],\"user_agents\":{}}";
+
 pub const CacheOptions = struct {
     /// Maximum number of addresses held.
     max_entries: usize = 10_000,
@@ -53,7 +60,8 @@ pub const Options = struct {
     base_url: []const u8 = default_base_url,
     /// Null disables caching, so every lookup of a non-bogon address is served.
     cache: ?CacheOptions = .{},
-    /// Concurrent batch requests - chunks of up to 1000 addresses - during a batch.
+    /// Concurrent batch requests - chunks of up to 1000 addresses and 512 KB -
+    /// during a batch.
     /// At least 1: `init` panics on 0, in every optimize mode.
     concurrency: usize = 8,
     /// Further attempts a transient failure gets.
@@ -111,8 +119,9 @@ pub const BatchOptions = struct {
     /// every address with `error.BadRequest` before anything is sent or
     /// answered, bogons and cached answers included.
     timeout: ?Io.Duration = null,
-    /// Batch requests - chunks of up to 1000 addresses - in flight for THIS
-    /// batch only, so one large batch does not need a second client to widen it.
+    /// Batch requests - chunks of up to 1000 addresses and 512 KB - in flight for
+    /// THIS batch only, so one large batch does not need a second client to widen
+    /// it.
     /// Zero refuses the whole batch: every address fails with
     /// `error.BadRequest` before any request is sent.
     concurrency: ?usize = null,
@@ -525,8 +534,10 @@ pub const Client = struct {
     /// the batch and must `deinit` it.
     ///
     /// Bogons are answered locally and cached answers are reused; everything
-    /// else goes to `POST /batch` in chunks of up to 1000 addresses, with at
-    /// most `concurrency` chunks in flight. Keyed by address rather than
+    /// else goes to `POST /batch` in chunks of up to 1000 addresses and 512 KB,
+    /// with at most `concurrency` chunks in flight. An entry too long for any
+    /// request is sent alone, and the API's refusal of it is that entry's error
+    /// alone. Keyed by address rather than
     /// positional, so duplicates in the input collapse to a single entry and the
     /// caller never has to line two lists up. Keys are in the order the
     /// addresses were first seen. An address that fails carries its error as its
@@ -720,6 +731,9 @@ pub const Client = struct {
         pending: []const usize,
         options: BatchOptions,
     ) Allocator.Error!void {
+        var ends: std.ArrayList(usize) = .empty;
+        defer ends.deinit(self.gpa);
+        try chunkEnds(self.gpa, keys, agents, pending, &ends);
         var work: Work = .{
             .client = self,
             .keys = keys,
@@ -728,13 +742,13 @@ pub const Client = struct {
             .entries = batch.entries.values(),
             .flights = flights,
             .pending = pending,
+            .ends = ends.items,
             .next_chunk = .init(0),
             .retries = options.retries,
             .timeout = options.timeout,
         };
-        const chunk_count = (pending.len + batch_max - 1) / batch_max;
         const limit = options.concurrency orelse self.concurrency;
-        const workers = @min(limit, chunk_count);
+        const workers = @min(limit, ends.items.len);
         const helpers = try self.gpa.alloc(Io.Future(void), workers - 1);
         defer self.gpa.free(helpers);
 
@@ -860,19 +874,13 @@ pub const Client = struct {
         // included.
         var agents: std.json.ArrayHashMap([]const u8) = .{};
         defer agents.deinit(self.gpa);
-        // std writes a string that is not UTF-8 as an array of numbers, which
-        // refuses the whole body, and a visitor writes any byte in a
-        // `User-Agent`: each such byte goes as U+FFFD.
         var repaired: std.heap.ArenaAllocator = .init(self.gpa);
         defer repaired.deinit();
         for (indexes) |index| {
             try addresses.append(self.gpa, work.keys[index]);
-            var agent = work.agents[index];
+            const agent = work.agents[index];
             if (agent.len == 0) continue;
-            if (!std.unicode.utf8ValidateSlice(agent)) {
-                agent = try std.fmt.allocPrint(repaired.allocator(), "{f}", .{std.unicode.fmtUtf8(agent)});
-            }
-            try agents.map.put(self.gpa, work.keys[index], agent);
+            try agents.map.put(self.gpa, work.keys[index], try sentAgent(repaired.allocator(), agent));
         }
         // `user_agents` goes only with a chunk where some address carries one,
         // never empty or null.
@@ -1129,6 +1137,8 @@ const Work = struct {
     flights: []?*Flight,
     /// The indexes of the entries still to be answered, chunked by position.
     pending: []const usize,
+    /// Where each chunk ends in `pending`.
+    ends: []const usize,
     next_chunk: std.atomic.Value(usize),
     retries: ?u32,
     timeout: ?Io.Duration,
@@ -1140,13 +1150,64 @@ const Work = struct {
 fn runWorker(work: *Work) void {
     while (true) {
         const chunk = work.next_chunk.fetchAdd(1, .monotonic);
-        const from = chunk * batch_max;
-        if (from >= work.pending.len) {
+        if (chunk >= work.ends.len) {
             return;
         }
-        const to = @min(from + batch_max, work.pending.len);
-        work.client.lookupChunk(work, work.pending[from..to]);
+        const from = if (chunk == 0) 0 else work.ends[chunk - 1];
+        work.client.lookupChunk(work, work.pending[from..work.ends[chunk]]);
     }
+}
+
+/// Cuts `pending` into requests, noting where each ends: after `batch_max`
+/// addresses, or sooner where one more would take the body past
+/// `batch_max_bytes`. An entry too long to fit alone goes alone.
+fn chunkEnds(
+    gpa: Allocator,
+    keys: []const []const u8,
+    agents: []const []const u8,
+    pending: []const usize,
+    ends: *std.ArrayList(usize),
+) Allocator.Error!void {
+    var repaired: std.heap.ArenaAllocator = .init(gpa);
+    defer repaired.deinit();
+    var count: usize = 0;
+    var bytes: usize = batch_envelope.len;
+    for (pending, 0..) |index, at| {
+        const address = jsonLen(keys[index]);
+        // Its text and a comma in `ips`, and the text again beside its agent in
+        // `user_agents`.
+        var entry = address + 1;
+        if (agents[index].len > 0) {
+            _ = repaired.reset(.retain_capacity);
+            entry += address + jsonLen(try sentAgent(repaired.allocator(), agents[index])) + 2;
+        }
+        if (count == batch_max or (count > 0 and bytes + entry > batch_max_bytes)) {
+            try ends.append(gpa, at);
+            count = 0;
+            bytes = batch_envelope.len;
+        }
+        count += 1;
+        bytes += entry;
+    }
+    try ends.append(gpa, pending.len);
+}
+
+/// The bytes `text` takes in a JSON body, quotes and escapes included, counted
+/// without building it.
+fn jsonLen(text: []const u8) usize {
+    var buffer: [64]u8 = undefined;
+    var counter: Io.Writer.Discarding = .init(&buffer);
+    // A discarding writer cannot fail.
+    std.json.Stringify.value(text, .{}, &counter.writer) catch unreachable;
+    return @intCast(counter.fullCount());
+}
+
+/// `agent` as a batch sends it. std writes a string that is not UTF-8 as an array
+/// of numbers, which refuses the whole body, and a visitor writes any byte in a
+/// `User-Agent`: each such byte goes as U+FFFD.
+fn sentAgent(arena: Allocator, agent: []const u8) Allocator.Error![]const u8 {
+    if (std.unicode.utf8ValidateSlice(agent)) return agent;
+    return std.fmt.allocPrint(arena, "{f}", .{std.unicode.fmtUtf8(agent)});
 }
 
 /// `served`, or `error.QuotaExceeded` when it carries `cap_reached` true: the
