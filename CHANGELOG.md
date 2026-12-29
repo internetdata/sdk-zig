@@ -2,6 +2,15 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.6.1 - 2026-12-29
+
+### Fixes
+
+- Fail a host name a search domain cannot take as `error.Network`, not a crash ([`5f4f8f5`](https://github.com/internetdata/sdk-zig/commit/5f4f8f5473d20eb26ab33afe4d0f12a62e8eea69))
+- Connect to an IPv6 address in an http base URL or download link ([`8bd9575`](https://github.com/internetdata/sdk-zig/commit/8bd9575e01ab7e862cb1f14d43135e41425dd0d1))
+- Refuse a base URL whose password holds a raw `/`, `?` or `#` ([`e85978c`](https://github.com/internetdata/sdk-zig/commit/e85978c9950938f4418b3acd273a6bc42fe30f95))
+- Open a download link with an empty port, and refuse a host no resolver takes ([`a033a83`](https://github.com/internetdata/sdk-zig/commit/a033a83bd32c5d6f4c8870cbd9ba038c36bbdb57))
+
 ## 3.6.0 - 2026-12-28
 
 ### Features
