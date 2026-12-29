@@ -294,6 +294,7 @@ pub const DatabaseApi = struct {
             .build = options.build,
         });
         defer self.client.gpa.free(url);
+        const target = http.dropEmptyPort(url);
 
         // Only this header phase retries, and only it runs against the timeout:
         // a 5xx, a transport failure or a timeout from object storage before any
@@ -304,7 +305,7 @@ pub const DatabaseApi = struct {
         var remaining = options.retries orelse self.client.retries;
         while (true) {
             diag.reset();
-            const args = .{ transfer, &self.client.transport, self.client.gpa, url, diag };
+            const args = .{ transfer, &self.client.transport, self.client.gpa, target, diag };
             if (http.bounded(io, timeout, diag, http.Transfer.begin, args)) {
                 return;
             } else |err| {

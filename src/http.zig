@@ -544,12 +544,14 @@ pub const Transport = struct {
         // The authority alone is parsed, less an empty port, which RFC 3986
         // allows and std refuses. Nothing past it can fail to parse.
         const end = std.mem.indexOfAnyPos(u8, link, colon + 3, "/?#") orelse link.len;
-        const authority = std.mem.trimEnd(u8, link[colon + 1 .. end], ":");
+        var authority = link[colon + 1 .. end];
+        if (std.mem.endsWith(u8, authority, ":")) authority = authority[0 .. authority.len - 1];
         const uri = std.Uri.parseAfterScheme(scheme, authority) catch return false;
         const host = uri.host orelse return false;
-        return switch (host) {
-            .raw, .percent_encoded => |text| text.len <= Io.net.HostName.max_len,
-        };
+        // The rules a transfer holds it to, this machine's search domains aside.
+        var unused: Diagnostics = .{};
+        checkHost(host, &unused) catch return false;
+        return true;
     }
 
     fn open(self: *Transport, url: []const u8, diag: *Diagnostics) CallError!std.http.Client.Request {
@@ -1016,6 +1018,17 @@ pub fn withoutLogin(url: []const u8) [2][]const u8 {
     const end = std.mem.indexOfAnyPos(u8, url, start, "/?#") orelse url.len;
     const at = std.mem.lastIndexOfScalar(u8, url[start..end], '@') orelse return .{ url, "" };
     return .{ url[0..start], url[start + at + 1 ..] };
+}
+
+/// `url` as a transfer can open it: std refuses an empty port, which RFC 3986
+/// allows, so its colon is taken out, in place.
+pub fn dropEmptyPort(url: []u8) []u8 {
+    const scheme_end = std.mem.indexOf(u8, url, "://") orelse return url;
+    const start = scheme_end + 3;
+    const end = std.mem.indexOfAnyPos(u8, url, start, "/?#") orelse url.len;
+    if (end == start or url[end - 1] != ':') return url;
+    std.mem.copyForwards(u8, url[end - 1 ..], url[end..]);
+    return url[0 .. url.len - 1];
 }
 
 /// Percent-encodes everything outside the unreserved set, so a database ID that
