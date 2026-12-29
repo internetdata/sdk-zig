@@ -416,7 +416,7 @@ pub const Transport = struct {
         const url = try joinUrl(gpa, self.oauth_base_url.slice(), oauth.path, &.{});
         defer gpa.free(url);
         const uri = try parseUrl(url, diag);
-        var request = self.http.request(oauth.method, uri, .{
+        var request = self.start(oauth.method, uri, .{
             .redirect_behavior = .unhandled,
             .headers = .{
                 .authorization = .omit,
@@ -579,7 +579,7 @@ pub const Transport = struct {
     fn openPost(self: *Transport, url: []const u8, diag: *Diagnostics) CallError!std.http.Client.Request {
         const uri = try parseUrl(url, diag);
         const authorization = try self.authorizationHeader(diag);
-        var request = self.http.request(.POST, uri, .{
+        var request = self.start(.POST, uri, .{
             .redirect_behavior = .unhandled,
             .headers = .{
                 .authorization = authorization,
@@ -604,7 +604,7 @@ pub const Transport = struct {
         diag: *Diagnostics,
     ) CallError!std.http.Client.Request {
         const uri = try parseUrl(url, diag);
-        var request = self.http.request(.GET, uri, .{
+        var request = self.start(.GET, uri, .{
             .redirect_behavior = .unhandled,
             .headers = .{
                 .authorization = authorization,
@@ -665,6 +665,22 @@ pub const Transport = struct {
         const uri = std.Uri.parse(url) catch |err| return fail(diag, err);
         if (uri.host) |host| try checkHost(host, diag);
         return uri;
+    }
+
+    /// `std.http.Client.request`, able to reach an IPv6 address over http: std
+    /// hands its resolver the brackets too, which names no host. Over https there
+    /// is nothing to reach, since std reads no IP address from a certificate.
+    fn start(
+        self: *Transport,
+        method: std.http.Method,
+        uri: std.Uri,
+        options: std.http.Client.RequestOptions,
+    ) !std.http.Client.Request {
+        var sent = options;
+        if (plainIpv6(uri)) |address| {
+            sent.connection = try self.http.connectTcp(.{ .bytes = address }, uri.port orelse 80, .plain);
+        }
+        return self.http.request(method, uri, sent);
     }
 
     /// std's resolver panics on a host past 253 bytes, a trailing dot aside, and
@@ -1018,6 +1034,18 @@ pub fn withoutLogin(url: []const u8) [2][]const u8 {
     const end = std.mem.indexOfAnyPos(u8, url, start, "/?#") orelse url.len;
     const at = std.mem.lastIndexOfScalar(u8, url[start..end], '@') orelse return .{ url, "" };
     return .{ url[0..start], url[start + at + 1 ..] };
+}
+
+/// The address in an http URL's brackets, or null.
+fn plainIpv6(uri: std.Uri) ?[]const u8 {
+    if (!std.ascii.eqlIgnoreCase(uri.scheme, "http")) return null;
+    const host = switch (uri.host orelse return null) {
+        .raw, .percent_encoded => |text| text,
+    };
+    if (host.len < 2 or host[0] != '[' or host[host.len - 1] != ']') return null;
+    const address = host[1 .. host.len - 1];
+    _ = Io.net.IpAddress.parseIp6(address, 0) catch return null;
+    return address;
 }
 
 /// Whether `url` has an `@` past its host that may end a login. A password with a
