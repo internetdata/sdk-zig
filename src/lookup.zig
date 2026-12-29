@@ -178,9 +178,8 @@ pub const IspproxyDetail = struct {
     /// longer listed.
     last_seen: ?[]const u8 = null,
     /// How sure we are that the address is an ISP proxy: `high` where we're
-    /// sure, `medium` where it likely is, and `low` where it may be, on
-    /// evidence too weak to block it on alone. A string, so a value added later
-    /// does not fail the answer.
+    /// sure, `medium` where it likely is, and `low` where we're less sure than
+    /// that. A string, so a value added later does not fail the answer.
     confidence: ?[]const u8 = null,
 };
 
