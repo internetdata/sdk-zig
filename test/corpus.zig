@@ -34,6 +34,7 @@ pub const Corpus = struct {
     visibility: Visibility,
     oauth: Oauth,
     vocabulary: Vocabulary,
+    baseUrlLogin: BaseUrlLogin,
 
     pub fn batchCase(self: Corpus, name: []const u8) BatchCase {
         for (self.batch) |case| {
@@ -43,6 +44,11 @@ pub const Corpus = struct {
         }
         std.debug.panic("the corpus has no batch case named {s}", .{name});
     }
+};
+
+pub const BaseUrlLogin = struct {
+    refused: []const []const u8,
+    accepted: []const []const u8,
 };
 
 pub const BogonCase = struct {

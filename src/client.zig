@@ -176,7 +176,7 @@ pub const Client = struct {
 
         const base_url = std.mem.trimEnd(u8, options.base_url, "/");
         const uri = std.Uri.parse(base_url) catch return error.InvalidBaseUrl;
-        if (uri.host == null) {
+        if (uri.host == null or http.strayAt(base_url)) {
             return error.InvalidBaseUrl;
         }
 

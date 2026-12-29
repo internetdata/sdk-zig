@@ -1020,6 +1020,27 @@ pub fn withoutLogin(url: []const u8) [2][]const u8 {
     return .{ url[0..start], url[start + at + 1 ..] };
 }
 
+/// Whether `url` has an `@` past its host that may end a login. A password with a
+/// raw `/`, `?` or `#` ends the host early, and the API key would go to the host
+/// the login's name makes. An `@` passes only where it opens a path segment after
+/// the first, and nothing in that segment reads as a host.
+pub fn strayAt(url: []const u8) bool {
+    const scheme_end = std.mem.indexOf(u8, url, "://") orelse return false;
+    const end = std.mem.indexOfAnyPos(u8, url, scheme_end + 3, "/?#") orelse return false;
+    const path_end = std.mem.indexOfAnyPos(u8, url, end, "?#") orelse url.len;
+    if (std.mem.indexOfScalar(u8, url[path_end..], '@') != null) return true;
+
+    var segments = std.mem.splitScalar(u8, url[end..path_end], '/');
+    // What precedes the path's first slash, which is nothing.
+    _ = segments.next();
+    var first = true;
+    while (segments.next()) |segment| : (first = false) {
+        if (std.mem.indexOfScalar(u8, segment, '@') == null) continue;
+        if (first or segment[0] != '@' or std.mem.indexOfAny(u8, segment[1..], "@.:") != null) return true;
+    }
+    return false;
+}
+
 /// `url` as a transfer can open it: std refuses an empty port, which RFC 3986
 /// allows, so its colon is taken out, in place.
 pub fn dropEmptyPort(url: []u8) []u8 {

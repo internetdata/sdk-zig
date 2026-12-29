@@ -1237,3 +1237,27 @@ fn urlFailureOf(
         return err;
     }
 }
+
+// A raw `/`, `?` or `#` in a password ends the host early, and the API key
+// would go to the host the login's name makes.
+test "a password that ends the host early is refused as any unusable base URL is" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+    var threaded: std.Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+
+    for (data.value.baseUrlLogin.refused) |base_url| {
+        errdefer std.debug.print("{s}\n", .{base_url});
+        if (internetdata.Client.init(gpa, threaded.io(), .{ .api_key = "key", .base_url = base_url })) |built| {
+            var client = built;
+            client.deinit();
+            return error.TestExpectedError;
+        } else |err| try std.testing.expectEqual(error.InvalidBaseUrl, err);
+    }
+    for (data.value.baseUrlLogin.accepted) |base_url| {
+        errdefer std.debug.print("{s}\n", .{base_url});
+        var client = try internetdata.Client.init(gpa, threaded.io(), .{ .api_key = "key", .base_url = base_url });
+        client.deinit();
+    }
+}

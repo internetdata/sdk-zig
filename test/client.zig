@@ -24,6 +24,32 @@ test "an unusable base url is refused before any request" {
     }
 }
 
+// An `@` in a path is no login's end where it opens a segment after the first
+// one and nothing in that segment reads as a host.
+test "an @ in a base URL's path is taken only where it cannot end a login" {
+    const gpa = std.testing.allocator;
+    var threaded: Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+
+    for ([_][]const u8{
+        "https://proxy.example.test/v1/@edge",
+        "https://proxy.example.test/v1/@edge/",
+        "http://someone:s3cret@proxy.example.test/v1/@edge",
+    }) |base_url| {
+        errdefer std.debug.print("{s}\n", .{base_url});
+        var client = try internetdata.Client.init(gpa, threaded.io(), .{ .base_url = base_url });
+        client.deinit();
+    }
+    for ([_][]const u8{
+        "https://alice:12/3/@[::1]",
+        "https://alice:1/2/@a@b",
+        "https://proxy.example.test/v1?to=@edge",
+    }) |base_url| {
+        errdefer std.debug.print("{s}\n", .{base_url});
+        try std.testing.expectError(error.InvalidBaseUrl, internetdata.Client.init(gpa, threaded.io(), .{ .base_url = base_url }));
+    }
+}
+
 // Every path starts with `/`, and `//api/...` is another path: production
 // answers it with a redirect this client never follows, so every call would
 // fail. The call's own outcome is not what is asserted, so a doubled path
