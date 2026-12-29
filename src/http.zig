@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 const errors = @import("errors.zig");
 const strict = @import("strict.zig");
@@ -415,7 +416,7 @@ pub const Transport = struct {
     ) errors.OauthCallError![]u8 {
         const url = try joinUrl(gpa, self.oauth_base_url.slice(), oauth.path, &.{});
         defer gpa.free(url);
-        const uri = try parseUrl(url, diag);
+        const uri = try self.parseUrl(url, diag);
         var request = self.start(oauth.method, uri, .{
             .redirect_behavior = .unhandled,
             .headers = .{
@@ -577,7 +578,7 @@ pub const Transport = struct {
     /// A POST with a JSON body, opened but not yet sent: the caller hands the
     /// body to `sendBodyComplete`, which writes head and body together.
     fn openPost(self: *Transport, url: []const u8, diag: *Diagnostics) CallError!std.http.Client.Request {
-        const uri = try parseUrl(url, diag);
+        const uri = try self.parseUrl(url, diag);
         const authorization = try self.authorizationHeader(diag);
         var request = self.start(.POST, uri, .{
             .redirect_behavior = .unhandled,
@@ -603,7 +604,7 @@ pub const Transport = struct {
         encodings: Encodings,
         diag: *Diagnostics,
     ) CallError!std.http.Client.Request {
-        const uri = try parseUrl(url, diag);
+        const uri = try self.parseUrl(url, diag);
         var request = self.start(.GET, uri, .{
             .redirect_behavior = .unhandled,
             .headers = .{
@@ -659,11 +660,14 @@ pub const Transport = struct {
         };
     }
 
-    /// `url` parsed. A host name no resolver takes is refused here, since std
-    /// asserts on one rather than failing, which ends the process.
-    fn parseUrl(url: []const u8, diag: *Diagnostics) errors.Error!std.Uri {
+    /// `url` parsed. A host name the resolver cannot take is refused here, since
+    /// std asserts on one rather than failing, which ends the process.
+    fn parseUrl(self: *const Transport, url: []const u8, diag: *Diagnostics) errors.Error!std.Uri {
         const uri = std.Uri.parse(url) catch |err| return fail(diag, err);
-        if (uri.host) |host| try checkHost(host, diag);
+        if (uri.host) |host| {
+            try checkHost(host, diag);
+            if (plainIpv6(uri) == null) try checkSearch(self.http.io, host, diag);
+        }
         return uri;
     }
 
@@ -697,6 +701,58 @@ pub const Transport = struct {
         while (labels.next()) |label| {
             if (label.len == 0 or label.len > 63) return fail(diag, error.InvalidHostName);
         }
+    }
+
+    /// std's resolver asks for a name with fewer dots than `ndots` under each
+    /// search domain of /etc/resolv.conf first, and panics where the two make no
+    /// query it can write. Linux alone: elsewhere std asks the system.
+    fn checkSearch(io: Io, host: std.Uri.Component, diag: *Diagnostics) errors.Error!void {
+        if (builtin.os.tag != .linux) return;
+        var buffer: [3 * Io.net.HostName.max_len]u8 = undefined;
+        const name = host.toRaw(&buffer) catch return fail(diag, error.NameTooLong);
+        // An address is never searched for.
+        if (std.meta.isError(Io.net.IpAddress.parseIp4(name, 0)) == false) return;
+        if (std.meta.isError(Io.net.IpAddress.parseIp6(name, 0)) == false) return;
+
+        var line: [512]u8 = undefined;
+        const conf = openForLookup(io, "/etc/resolv.conf") orelse return;
+        defer conf.close(io);
+        var reader = conf.reader(io, &line);
+        const panics = searchPanics(&reader.interface, name) catch {
+            // std reads the same file, and finds a cancelation still standing.
+            if (reader.err) |err| if (err == error.Canceled) io.recancel();
+            return;
+        };
+        if (!panics or resolvedLocally(io, name)) return;
+        diag.setMessage("the resolver cannot take the host name with the search domains of /etc/resolv.conf");
+        return error.Network;
+    }
+
+    /// Whether std answers `name` before it reaches a search domain.
+    fn resolvedLocally(io: Io, name: []const u8) bool {
+        const bare = if (std.mem.endsWith(u8, name, ".")) name[0 .. name.len - 1] else name;
+        if (std.mem.eql(u8, bare, "localhost") or std.mem.endsWith(u8, bare, ".localhost")) return true;
+        var line: [512]u8 = undefined;
+        const hosts = openForLookup(io, "/etc/hosts") orelse return false;
+        defer hosts.close(io);
+        var reader = hosts.reader(io, &line);
+        while (reader.interface.takeDelimiter('\n') catch null) |text| {
+            var comment = std.mem.splitScalar(u8, text, '#');
+            var words = std.mem.tokenizeAny(u8, comment.first(), " \t");
+            _ = words.next() orelse continue;
+            while (words.next()) |word| {
+                if (std.ascii.eqlIgnoreCase(word, name)) return true;
+            }
+        }
+        if (reader.err) |err| if (err == error.Canceled) io.recancel();
+        return false;
+    }
+
+    fn openForLookup(io: Io, path: []const u8) ?Io.File {
+        return Io.Dir.openFileAbsolute(io, path, .{}) catch |err| {
+            if (err == error.Canceled) io.recancel();
+            return null;
+        };
     }
 
     /// A transport failure is worth another attempt whatever its cause, so every
@@ -1048,6 +1104,62 @@ fn plainIpv6(uri: std.Uri) ?[]const u8 {
     return address;
 }
 
+/// Before 0.17, std copies a search line longer than its buffer past the end of it.
+const copies_long_search = builtin.zig_version.order(.{ .major = 0, .minor = 17, .patch = 0 }) == .lt;
+
+/// Whether std's resolver panics looking `name` up with this resolv.conf, read
+/// the way std reads it.
+fn searchPanics(conf: *Io.Reader, name: []const u8) error{ReadFailed}!bool {
+    var ndots: u8 = 1;
+    var search_buffer: [Io.net.HostName.max_len]u8 = undefined;
+    var search: []const u8 = "";
+    while (conf.takeSentinel('\n')) |text| {
+        var comment = std.mem.splitScalar(u8, text, '#');
+        var words = std.mem.tokenizeAny(u8, comment.first(), " \t");
+        const directive = words.next() orelse continue;
+        if (std.mem.eql(u8, directive, "search") or std.mem.eql(u8, directive, "domain")) {
+            const rest = words.rest();
+            if (rest.len > search_buffer.len) {
+                if (copies_long_search) return true;
+                continue;
+            }
+            @memcpy(search_buffer[0..rest.len], rest);
+            search = search_buffer[0..rest.len];
+        } else if (std.mem.eql(u8, directive, "options")) {
+            while (words.next()) |option| {
+                var parts = std.mem.splitScalar(u8, option, ':');
+                if (!std.mem.eql(u8, parts.first(), "ndots")) continue;
+                const value = std.fmt.parseInt(u8, parts.next() orelse continue, 10) catch |err| switch (err) {
+                    error.Overflow => 255,
+                    error.InvalidCharacter => continue,
+                };
+                ndots = @min(value, 15);
+            }
+        }
+    } else |err| switch (err) {
+        // std gives up on a last line with no newline, or one past its buffer,
+        // and then searches nothing.
+        error.EndOfStream => if (conf.bufferedLen() != 0) return false,
+        error.StreamTooLong => return false,
+        error.ReadFailed => return error.ReadFailed,
+    }
+    if (std.mem.endsWith(u8, name, ".") or std.mem.countScalar(u8, name, '.') >= ndots) return false;
+
+    var domains = std.mem.tokenizeAny(u8, search, " \t");
+    while (domains.next()) |domain| {
+        var buffer: [2 * Io.net.HostName.max_len + 1]u8 = undefined;
+        var query: []const u8 = std.fmt.bufPrint(&buffer, "{s}.{s}", .{ name, domain }) catch return true;
+        if (std.mem.endsWith(u8, query, ".")) query = query[0 .. query.len - 1];
+        if (query.len > 253) return true;
+        var labels = std.mem.splitScalar(u8, query, '.');
+        while (labels.next()) |label| {
+            // An empty last label ends std's walk; any other one panics it.
+            if (label.len > 63 or (label.len == 0 and labels.peek() != null)) return true;
+        }
+    }
+    return false;
+}
+
 /// Whether `url` has an `@` past its host that may end a login. A password with a
 /// raw `/`, `?` or `#` ends the host early, and the API key would go to the host
 /// the login's name makes. An `@` passes only where it opens a path segment after
@@ -1195,4 +1307,35 @@ test "a Retry-After date asks for the wait until it, and nothing once it is past
     try std.testing.expectEqual(@as(?u64, 3), retryAfterSeconds("Sun, 06 Nov 1994 08:49:37 GMT", at - 3));
     try std.testing.expectEqual(@as(?u64, 0), retryAfterSeconds("Sun, 06 Nov 1994 08:49:37 GMT", at + 60));
     try std.testing.expectEqual(@as(?u64, null), retryAfterSeconds("Sun, 31 Nov 1994 08:49:37 GMT", at));
+}
+
+test "a name std's resolver panics on with these search domains is told apart" {
+    const label = @as([63]u8, @splat('a')) ++ ".";
+    const fits = label ++ label ++ label ++ @as([35]u8, @splat('b'));
+    const over = fits ++ "b";
+    const pod = "search a-pod.search.example.test\noptions ndots:5\n";
+    const far = "search " ++ @as([60]u8, @splat('a')) ++ ".one.test " ++ @as([60]u8, @splat('b')) ++ ".two.test " ++
+        @as([60]u8, @splat('c')) ++ ".three.test " ++ @as([60]u8, @splat('d')) ++ ".four.test\n";
+    const Case = struct { conf: []const u8, name: []const u8, panics: bool };
+    for ([_]Case{
+        .{ .conf = pod, .name = fits, .panics = false },
+        .{ .conf = pod, .name = over, .panics = true },
+        .{ .conf = "domain a-pod.search.example.test\noptions ndots:5\n", .name = over, .panics = true },
+        .{ .conf = "search a.test a-pod.search.example.test\noptions edns0 ndots:999\n", .name = over, .panics = true },
+        // Asked as it is: absolute, or with `ndots` dots or more.
+        .{ .conf = pod, .name = over ++ ".", .panics = false },
+        .{ .conf = "search a-pod.search.example.test\n", .name = over, .panics = false },
+        .{ .conf = "options ndots:5\n", .name = over, .panics = false },
+        // std reads neither a comment nor a last line with no newline.
+        .{ .conf = "search a.test # a-pod.search.example.test\noptions ndots:5\n", .name = over, .panics = false },
+        .{ .conf = "options ndots:5\nsearch a-pod.search.example.test", .name = over, .panics = false },
+        .{ .conf = far, .name = "api.internetdata.io", .panics = copies_long_search },
+        .{ .conf = "search .local\noptions ndots:5\n", .name = "api.internetdata.io", .panics = true },
+        .{ .conf = "search example.test.\noptions ndots:5\n", .name = "api.internetdata.io", .panics = false },
+        .{ .conf = "search .\noptions ndots:5\n", .name = "api.internetdata.io", .panics = false },
+    }) |case| {
+        errdefer std.debug.print("{s} {s}\n", .{ case.name, case.conf });
+        var conf: Io.Reader = .fixed(case.conf);
+        try std.testing.expectEqual(case.panics, try searchPanics(&conf, case.name));
+    }
 }

@@ -3095,6 +3095,74 @@ test "a download link whose port is left empty is opened" {
     try std.testing.expect(!std.mem.eql(u8, "InvalidPort", diagnostics.message()));
 }
 
+/// The real `Io`, except that /etc/resolv.conf is read from `path`. std's own
+/// resolver still reads the machine's, so only the client's check sees this one.
+/// Global state, since a vtable function receives only the real `Io`'s userdata.
+const ResolvConfAt = struct {
+    var vtable: Io.VTable = undefined;
+    var open: *const fn (?*anyopaque, Io.Dir, []const u8, Io.Dir.OpenFileOptions) Io.File.OpenError!Io.File = undefined;
+    var path: []const u8 = undefined;
+
+    fn install(real: Io, at: []const u8) Io {
+        vtable = real.vtable.*;
+        open = vtable.dirOpenFile;
+        vtable.dirOpenFile = dirOpenFile;
+        path = at;
+        return .{ .userdata = real.userdata, .vtable = &vtable };
+    }
+
+    fn dirOpenFile(userdata: ?*anyopaque, dir: Io.Dir, sub_path: []const u8, options: Io.Dir.OpenFileOptions) Io.File.OpenError!Io.File {
+        if (std.mem.eql(u8, sub_path, "/etc/resolv.conf")) return open(userdata, .cwd(), path, options);
+        return open(userdata, dir, sub_path, options);
+    }
+};
+
+// std asks for a name with fewer dots than `ndots` under each search domain
+// first, and asserts on the two together past 253 bytes, which ended the
+// process. Kubernetes pods have such domains and `ndots:5`.
+test "a host name too long for a search domain fails as Network, from the base URL and a download link" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const label = @as([63]u8, @splat('a')) ++ ".";
+    // 228 bytes: with the domain below and the dot between, 254.
+    const host = label ++ label ++ label ++ @as([28]u8, @splat('b')) ++ ".invalid";
+    const message = "the resolver cannot take the host name with the search domains of /etc/resolv.conf";
+
+    var scratch = support.Scratch.start();
+    defer scratch.deinit();
+    try scratch.tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "resolv.conf",
+        .data = "nameserver 127.0.0.1\nsearch a-pod.search.example.test\noptions ndots:5\n",
+    });
+
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const headers = [_]Route.Header{.{ .name = "Location", .value = "http://" ++ host ++ "/file?sig=s3cret" }};
+    try harness.stub.route("/api/v2/database/download", .{ .status = 302, .headers = &headers });
+    const io = ResolvConfAt.install(harness.io(), scratch.path("resolv.conf"));
+    var diagnostics: internetdata.Diagnostics = .{};
+    defer diagnostics.deinit();
+    const options: internetdata.CallOptions = .{ .diagnostics = &diagnostics };
+
+    var far = try internetdata.Client.init(gpa, io, .{ .base_url = "http://" ++ host, .retries = 0 });
+    defer far.deinit();
+    try std.testing.expectError(error.Network, far.lookupWith("1.1.1.1", options));
+    try std.testing.expectEqualStrings(message, diagnostics.message());
+    var batch = try far.lookupBatch(&.{"1.1.1.1"}, .{});
+    defer batch.deinit();
+    try std.testing.expectEqualStrings(message, batch.get("1.1.1.1").?.failed.diagnostics.message());
+    try std.testing.expectError(error.Network, far.oauth().revoke("id", "token", .{ .diagnostics = &diagnostics }));
+    try std.testing.expectEqualStrings(message, diagnostics.message());
+
+    var buffer: [64]u8 = undefined;
+    var near = try internetdata.Client.init(gpa, io, .{ .base_url = harness.stub.baseUrl(&buffer), .retries = 0 });
+    defer near.deinit();
+    const link = try near.database().downloadUrl("bogon_ip_v1", .csvgz, options);
+    defer gpa.free(link);
+    try std.testing.expectError(error.Network, near.database().downloadBytes("bogon_ip_v1", .csvgz, options));
+    try std.testing.expectEqualStrings(message, diagnostics.message());
+}
+
 // std hands its resolver the brackets too, which names no host, so an IPv6
 // address never connected.
 test "a base URL and a download link with an IPv6 address connect" {
