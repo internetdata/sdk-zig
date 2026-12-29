@@ -705,14 +705,13 @@ pub const Transport = struct {
 
     /// std's resolver asks for a name with fewer dots than `ndots` under each
     /// search domain of /etc/resolv.conf first, and panics where the two make no
-    /// query it can write. Linux alone: elsewhere std asks the system.
+    /// query it can write.
     fn checkSearch(io: Io, host: std.Uri.Component, diag: *Diagnostics) errors.Error!void {
-        if (builtin.os.tag != .linux) return;
+        if (!std_searches) return;
         var buffer: [3 * Io.net.HostName.max_len]u8 = undefined;
         const name = host.toRaw(&buffer) catch return fail(diag, error.NameTooLong);
         // An address is never searched for.
-        if (std.meta.isError(Io.net.IpAddress.parseIp4(name, 0)) == false) return;
-        if (std.meta.isError(Io.net.IpAddress.parseIp6(name, 0)) == false) return;
+        if (isAddress(name)) return;
 
         var line: [512]u8 = undefined;
         const conf = openForLookup(io, "/etc/resolv.conf") orelse return;
@@ -736,12 +735,19 @@ pub const Transport = struct {
         const hosts = openForLookup(io, "/etc/hosts") orelse return false;
         defer hosts.close(io);
         var reader = hosts.reader(io, &line);
-        while (reader.interface.takeDelimiter('\n') catch null) |text| {
+        while (true) {
+            const text = reader.interface.takeDelimiter('\n') catch |err| switch (err) {
+                error.StreamTooLong => {
+                    _ = reader.interface.discardDelimiterInclusive('\n') catch break;
+                    continue;
+                },
+                error.ReadFailed => break,
+            } orelse break;
             var comment = std.mem.splitScalar(u8, text, '#');
             var words = std.mem.tokenizeAny(u8, comment.first(), " \t");
-            _ = words.next() orelse continue;
+            const address = words.next() orelse continue;
             while (words.next()) |word| {
-                if (std.ascii.eqlIgnoreCase(word, name)) return true;
+                if (std.ascii.eqlIgnoreCase(word, name) and isAddress(address)) return true;
             }
         }
         if (reader.err) |err| if (err == error.Canceled) io.recancel();
@@ -1092,20 +1098,33 @@ pub fn withoutLogin(url: []const u8) [2][]const u8 {
     return .{ url[0..start], url[start + at + 1 ..] };
 }
 
-/// The address in an http URL's brackets, or null.
+/// The address in an http URL's brackets, or null. The scheme is one `request`
+/// takes, or the connection opened for it would never be released.
 fn plainIpv6(uri: std.Uri) ?[]const u8 {
-    if (!std.ascii.eqlIgnoreCase(uri.scheme, "http")) return null;
+    if (!std.mem.eql(u8, uri.scheme, "http")) return null;
     const host = switch (uri.host orelse return null) {
         .raw, .percent_encoded => |text| text,
     };
     if (host.len < 2 or host[0] != '[' or host[host.len - 1] != ']') return null;
     const address = host[1 .. host.len - 1];
+    // Before 0.17, std's parser panics on a zone past 255 bytes.
+    if (std.mem.indexOfScalar(u8, address, '%') != null) return null;
     _ = Io.net.IpAddress.parseIp6(address, 0) catch return null;
     return address;
 }
 
-/// Before 0.17, std copies a search line longer than its buffer past the end of it.
-const copies_long_search = builtin.zig_version.order(.{ .major = 0, .minor = 17, .patch = 0 }) == .lt;
+const before_0_17 = builtin.zig_version.order(.{ .major = 0, .minor = 17, .patch = 0 }) == .lt;
+
+/// Whether std searches resolv.conf itself: on Linux, except that from 0.17 a
+/// program linking glibc leaves the lookup to it. Elsewhere std asks the system.
+const std_searches = builtin.os.tag == .linux and
+    (before_0_17 or !(builtin.link_libc and builtin.target.isGnuLibC()));
+
+fn isAddress(text: []const u8) bool {
+    if (Io.net.IpAddress.parseIp4(text, 0)) |_| return true else |_| {}
+    if (Io.net.IpAddress.parseIp6(text, 0)) |_| return true else |_| {}
+    return false;
+}
 
 /// Whether std's resolver panics looking `name` up with this resolv.conf, read
 /// the way std reads it.
@@ -1120,7 +1139,8 @@ fn searchPanics(conf: *Io.Reader, name: []const u8) error{ReadFailed}!bool {
         if (std.mem.eql(u8, directive, "search") or std.mem.eql(u8, directive, "domain")) {
             const rest = words.rest();
             if (rest.len > search_buffer.len) {
-                if (copies_long_search) return true;
+                // Before 0.17, std copies such a line past the end of its buffer.
+                if (before_0_17) return true;
                 continue;
             }
             @memcpy(search_buffer[0..rest.len], rest);
@@ -1329,7 +1349,7 @@ test "a name std's resolver panics on with these search domains is told apart" {
         // std reads neither a comment nor a last line with no newline.
         .{ .conf = "search a.test # a-pod.search.example.test\noptions ndots:5\n", .name = over, .panics = false },
         .{ .conf = "options ndots:5\nsearch a-pod.search.example.test", .name = over, .panics = false },
-        .{ .conf = far, .name = "api.internetdata.io", .panics = copies_long_search },
+        .{ .conf = far, .name = "api.internetdata.io", .panics = before_0_17 },
         .{ .conf = "search .local\noptions ndots:5\n", .name = "api.internetdata.io", .panics = true },
         .{ .conf = "search example.test.\noptions ndots:5\n", .name = "api.internetdata.io", .panics = false },
         .{ .conf = "search .\noptions ndots:5\n", .name = "api.internetdata.io", .panics = false },

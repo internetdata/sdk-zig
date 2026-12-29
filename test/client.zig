@@ -3095,15 +3095,18 @@ test "a download link whose port is left empty is opened" {
     try std.testing.expect(!std.mem.eql(u8, "InvalidPort", diagnostics.message()));
 }
 
-/// The real `Io`, except that /etc/resolv.conf is read from `path`. std's own
-/// resolver still reads the machine's, so only the client's check sees this one.
-/// Global state, since a vtable function receives only the real `Io`'s userdata.
+/// The real `Io`, except that /etc/resolv.conf is read from `path`, and
+/// /etc/hosts from `hosts` where one is set. std's own resolver still reads the
+/// machine's, so only the client's check sees these. Global state, since a vtable
+/// function receives only the real `Io`'s userdata.
 const ResolvConfAt = struct {
     var vtable: Io.VTable = undefined;
     var open: *const fn (?*anyopaque, Io.Dir, []const u8, Io.Dir.OpenFileOptions) Io.File.OpenError!Io.File = undefined;
     var path: []const u8 = undefined;
+    var hosts: ?[]const u8 = null;
 
     fn install(real: Io, at: []const u8) Io {
+        hosts = null;
         vtable = real.vtable.*;
         open = vtable.dirOpenFile;
         vtable.dirOpenFile = dirOpenFile;
@@ -3113,6 +3116,7 @@ const ResolvConfAt = struct {
 
     fn dirOpenFile(userdata: ?*anyopaque, dir: Io.Dir, sub_path: []const u8, options: Io.Dir.OpenFileOptions) Io.File.OpenError!Io.File {
         if (std.mem.eql(u8, sub_path, "/etc/resolv.conf")) return open(userdata, .cwd(), path, options);
+        if (std.mem.eql(u8, sub_path, "/etc/hosts")) if (hosts) |file| return open(userdata, .cwd(), file, options);
         return open(userdata, dir, sub_path, options);
     }
 };
@@ -3163,6 +3167,63 @@ test "a host name too long for a search domain fails as Network, from the base U
     try std.testing.expectEqualStrings(message, diagnostics.message());
 }
 
+// std answers a name /etc/hosts holds before any search, reading past a line its
+// buffer cannot hold, and only where the line starts with an address.
+test "a name /etc/hosts holds is not refused for a search domain" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    var threaded: Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    const message = "the resolver cannot take the host name with the search domains of /etc/resolv.conf";
+
+    var scratch = support.Scratch.start();
+    defer scratch.deinit();
+    var other = support.Scratch.start();
+    defer other.deinit();
+    // A search domain with an empty label, which no short name can be asked under.
+    try scratch.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "resolv.conf", .data = "search .local\noptions ndots:5\n" });
+    const HostsCase = struct { hosts: []const u8, refused: bool };
+    for ([_]HostsCase{
+        .{ .hosts = "127.0.0.1 api.hosts-test.invalid\n", .refused = false },
+        .{ .hosts = "127.0.0.1 " ++ @as([600]u8, @splat('x')) ++ "\n::1 api.hosts-test.invalid\n", .refused = false },
+        .{ .hosts = "not-an-address api.hosts-test.invalid\n", .refused = true },
+        .{ .hosts = "127.0.0.1 another.hosts-test.invalid\n", .refused = true },
+    }) |case| {
+        errdefer std.debug.print("{s}\n", .{case.hosts});
+        try other.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "hosts", .data = case.hosts });
+        const io = ResolvConfAt.install(threaded.io(), scratch.path("resolv.conf"));
+        ResolvConfAt.hosts = other.path("hosts");
+        var client = try internetdata.Client.init(gpa, io, .{ .base_url = "http://api.hosts-test.invalid", .retries = 0 });
+        defer client.deinit();
+        var diagnostics: internetdata.Diagnostics = .{};
+        defer diagnostics.deinit();
+        // The machine's own files don't hold the name, so a lookup let through fails too.
+        try std.testing.expectError(error.Network, client.lookupWith("1.1.1.1", .{ .diagnostics = &diagnostics }));
+        try std.testing.expectEqual(case.refused, std.mem.eql(u8, message, diagnostics.message()));
+    }
+}
+
+// std's parser panics on a zone past 255 bytes, which a percent-encoded one in a
+// download link reaches within a host name's limits.
+test "a download link with a long IPv6 zone fails as Network" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const link = comptime blk: {
+        var text: []const u8 = "http://[fe80::1";
+        for (0..50) |_| text = text ++ "%61";
+        text = text ++ ".";
+        for (0..60) |_| text = text ++ "%61";
+        break :blk text ++ "]/file";
+    };
+    const headers = [_]Route.Header{.{ .name = "Location", .value = link }};
+    try harness.stub.route("/api/v2/database/download", .{ .status = 302, .headers = &headers });
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+
+    try std.testing.expectError(error.Network, client.database().downloadBytes("bogon_ip_v1", .csvgz, .{}));
+}
+
 // std hands its resolver the brackets too, which names no host, so an IPv6
 // address never connected.
 test "a base URL and a download link with an IPv6 address connect" {
@@ -3193,4 +3254,11 @@ test "a base URL and a download link with an IPv6 address connect" {
     const calls = harness.stub.seen();
     try std.testing.expectEqual(5, calls.len);
     for (calls) |call| try std.testing.expectEqualStrings(host, call.header("host").?);
+
+    // std takes no upper case scheme, and a connection opened for it is never freed.
+    const shouted = try std.mem.concat(gpa, u8, &.{ "HTTP://", host });
+    defer gpa.free(shouted);
+    var other = try internetdata.Client.init(gpa, harness.io(), .{ .base_url = shouted, .retries = 0 });
+    defer other.deinit();
+    try std.testing.expectError(error.Network, other.lookup("1.1.1.1"));
 }
