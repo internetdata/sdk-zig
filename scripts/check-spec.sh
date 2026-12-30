@@ -12,8 +12,8 @@
 # struct holds it. One in neither fails, since a shape nothing watches drifts
 # without a sign. A lookup member that is optional in the spec reads as null
 # when a plan leaves it out, so a drift there is a wrong ANSWER rather than a
-# missing convenience. v1 is legacy and customer-specific and this client speaks
-# neither it nor the account API, so their answers are left out.
+# missing convenience. This client speaks none of the account API, so the
+# answers under /api/v1/iam/ are left out.
 #
 # Optionality is read the way the model spells it: a Zig field with a default is
 # optional, one without is required, and a nullable property has to be an
@@ -81,7 +81,7 @@ EXCEPTIONS = {
 }
 
 # The answers the client reads are the 2xx responses of every path but these.
-SKIPPED_PATHS = ("/api/v1/database/", "/api/v1/iam/")
+SKIPPED_PATHS = ("/api/v1/iam/",)
 
 
 # The lines of each component in `section` (schemas, responses), by name.
