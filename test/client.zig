@@ -3126,6 +3126,37 @@ test "a download link whose port is left empty is opened" {
     try std.testing.expect(!std.mem.eql(u8, "InvalidPort", diagnostics.message()));
 }
 
+// A scheme is case-insensitive, and std's client takes only the lower-case one.
+test "an upper-case scheme is taken in a base URL and in a download link" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+    try harness.stub.route("/oauth/revoke", .ok("{}"));
+    const link = try harness.stub.printed("HTTP://127.0.0.1:{d}{s}", .{ harness.stub.port, storage_path });
+    const headers = [_]Route.Header{.{ .name = "Location", .value = link }};
+    try harness.stub.route("/api/v2/database/download", .{ .status = 302, .headers = &headers });
+    try harness.stub.route(storage_path, .ok("file"));
+    var buffer: [64]u8 = undefined;
+    const base_url = try std.mem.concat(gpa, u8, &.{ "HTTP://", harness.stub.baseUrl(&buffer)["http://".len..] });
+    defer gpa.free(base_url);
+    var client = try internetdata.Client.init(gpa, harness.io(), .{ .base_url = base_url, .retries = 0 });
+    defer client.deinit();
+
+    (try client.lookup("1.1.1.1")).deinit();
+    try client.oauth().revoke("id", "token", .{});
+    const bytes = try client.database().downloadBytes("bogon_ip_v1", .csvgz, .{});
+    defer gpa.free(bytes);
+    try std.testing.expectEqualStrings("file", bytes);
+
+    // Nothing listens on port 1, so this gets as far as connecting.
+    var secure = try internetdata.Client.init(gpa, harness.io(), .{ .base_url = "HtTpS://127.0.0.1:1", .retries = 0 });
+    defer secure.deinit();
+    var diagnostics: internetdata.Diagnostics = .{};
+    try std.testing.expectError(error.Network, secure.lookupWith("1.1.1.1", .{ .diagnostics = &diagnostics }));
+    try std.testing.expectEqualStrings("ConnectionRefused", diagnostics.message());
+}
+
 /// The real `Io`, except that /etc/resolv.conf is read from `path`, and
 /// /etc/hosts from `hosts` where one is set. std's own resolver still reads the
 /// machine's, so only the client's check sees these. Global state, since a vtable
@@ -3290,10 +3321,10 @@ test "a base URL and a download link with an IPv6 address connect" {
     try std.testing.expectEqual(5, calls.len);
     for (calls) |call| try std.testing.expectEqualStrings(host, call.header("host").?);
 
-    // std takes no upper case scheme, and a connection opened for it is never freed.
+    // An upper-case scheme reaches the address too, and its connection is freed.
     const shouted = try std.mem.concat(gpa, u8, &.{ "HTTP://", host });
     defer gpa.free(shouted);
     var other = try internetdata.Client.init(gpa, harness.io(), .{ .base_url = shouted, .retries = 0 });
     defer other.deinit();
-    try std.testing.expectError(error.Network, other.lookup("1.1.1.1"));
+    (try other.lookup("1.1.1.1")).deinit();
 }
