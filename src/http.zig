@@ -1180,25 +1180,15 @@ fn searchPanics(conf: *Io.Reader, name: []const u8) error{ReadFailed}!bool {
     return false;
 }
 
-/// Whether `url` has an `@` past its host that may end a login. A password with a
-/// raw `/`, `?` or `#` ends the host early, and the API key would go to the host
-/// the login's name makes. An `@` passes only where it opens a path segment after
-/// the first, and nothing in that segment reads as a host.
-pub fn strayAt(url: []const u8) bool {
-    const scheme_end = std.mem.indexOf(u8, url, "://") orelse return false;
-    const end = std.mem.indexOfAnyPos(u8, url, scheme_end + 3, "/?#") orelse return false;
-    const path_end = std.mem.indexOfAnyPos(u8, url, end, "?#") orelse url.len;
-    if (std.mem.indexOfScalar(u8, url[path_end..], '@') != null) return true;
-
-    var segments = std.mem.splitScalar(u8, url[end..path_end], '/');
-    // What precedes the path's first slash, which is nothing.
-    _ = segments.next();
-    var first = true;
-    while (segments.next()) |segment| : (first = false) {
-        if (std.mem.indexOfScalar(u8, segment, '@') == null) continue;
-        if (first or segment[0] != '@' or std.mem.indexOfAny(u8, segment[1..], "@.:") != null) return true;
-    }
-    return false;
+/// Whether `url` has an `@` anywhere from the start of the host std read in it,
+/// `host` being a slice of `url`. Such an `@` ends no login: a password with a
+/// raw `/`, `?` or `#` ends the host early, and Zig 0.16 splits a login at its
+/// first `@`, so the API key would follow a host the URL never meant.
+pub fn strayAt(url: []const u8, host: std.Uri.Component) bool {
+    const text = switch (host) {
+        .raw, .percent_encoded => |text| text,
+    };
+    return std.mem.indexOfScalarPos(u8, url, @intFromPtr(text.ptr) - @intFromPtr(url.ptr), '@') != null;
 }
 
 /// `url` as a transfer can open it: std refuses an empty port, which RFC 3986

@@ -24,9 +24,11 @@ test "an unusable base url is refused before any request" {
     }
 }
 
-// An `@` in a path is no login's end where it opens a segment after the first
-// one and nothing in that segment reads as a host.
-test "an @ in a base URL's path is taken only where it cannot end a login" {
+// A raw `@` past the host may end a login whose password holds a raw `/`, `?` or
+// `#`, and the key would go to the host the login's name makes. No path is let
+// through: each exception has a password that looks like it. A literal `@` in a
+// path is written as `%40`.
+test "an @ past a base URL's host is refused wherever it stands" {
     const gpa = std.testing.allocator;
     var threaded: Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
@@ -34,19 +36,48 @@ test "an @ in a base URL's path is taken only where it cannot end a login" {
     for ([_][]const u8{
         "https://proxy.example.test/v1/@edge",
         "https://proxy.example.test/v1/@edge/",
+        "https://proxy.example.test/@v1",
+        "https://proxy.example.test/a@b",
         "http://someone:s3cret@proxy.example.test/v1/@edge",
+        "https://proxy.example.test/v1?to=@edge",
+        "https://proxy.example.test/v1#@edge",
+        "https://proxy.example.test//@edge",
+        "https://alice:12/3/@[::1]",
+        "https://alice:1/2/@a@b",
+        "https://me@corp.example:12/3@proxy.example.test",
+    }) |base_url| {
+        errdefer std.debug.print("{s}\n", .{base_url});
+        try std.testing.expectError(error.InvalidBaseUrl, internetdata.Client.init(gpa, threaded.io(), .{ .base_url = base_url }));
+    }
+    for ([_][]const u8{
+        "https://proxy.example.test/v1/%40edge",
+        "https://someone:p%40ss@proxy.example.test/v1",
     }) |base_url| {
         errdefer std.debug.print("{s}\n", .{base_url});
         var client = try internetdata.Client.init(gpa, threaded.io(), .{ .base_url = base_url });
         client.deinit();
     }
-    for ([_][]const u8{
-        "https://alice:12/3/@[::1]",
-        "https://alice:1/2/@a@b",
-        "https://proxy.example.test/v1?to=@edge",
-    }) |base_url| {
-        errdefer std.debug.print("{s}\n", .{base_url});
-        try std.testing.expectError(error.InvalidBaseUrl, internetdata.Client.init(gpa, threaded.io(), .{ .base_url = base_url }));
+}
+
+// Zig 0.16 splits a login at its first `@` and reads the rest as the host, or, past
+// a `]`, drops it and asks [::1]. 0.17 splits at the last, where both logins work.
+test "a second @ in a login is refused, or the login ends at the last" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+    var buffer: [64]u8 = undefined;
+    const host = harness.stub.baseUrl(&buffer)["http://".len..];
+    for ([_][]const u8{ "alice:p@ss@", "alice:p@[::1]x@" }) |login| {
+        errdefer std.debug.print("{s}\n", .{login});
+        const base_url = try std.mem.concat(gpa, u8, &.{ "http://", login, host });
+        defer gpa.free(base_url);
+        var client = internetdata.Client.init(gpa, harness.io(), .{ .base_url = base_url, .retries = 0 }) catch |err| {
+            try std.testing.expectEqual(error.InvalidBaseUrl, err);
+            continue;
+        };
+        defer client.deinit();
+        (try client.lookup("1.1.1.1")).deinit();
     }
 }
 

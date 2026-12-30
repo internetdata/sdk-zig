@@ -56,7 +56,11 @@ pub const Options = struct {
     api_key: ?[]const u8 = null,
     /// Without a trailing slash, or with any number of them. `oauth()` goes to
     /// its host's apex: `api.` dropped, `api-<env>.` becoming `<env>.`, and any
-    /// other base URL used as given.
+    /// other base URL used as given. `init` refuses an `@` in the host or
+    /// anywhere past it: a `/`, `?` or `#` written as it is in a login's password
+    /// ends the host early, and the key would go to the host the user name spells.
+    /// Write them in a password as `%2F`, `%3F` and `%23`, and any `@` but the
+    /// login's own, one in a path included, as `%40`.
     base_url: []const u8 = default_base_url,
     /// Null disables caching, so every lookup of a non-bogon address is served.
     cache: ?CacheOptions = .{},
@@ -176,7 +180,8 @@ pub const Client = struct {
 
         const base_url = std.mem.trimEnd(u8, options.base_url, "/");
         const uri = std.Uri.parse(base_url) catch return error.InvalidBaseUrl;
-        if (uri.host == null or http.strayAt(base_url)) {
+        const host = uri.host orelse return error.InvalidBaseUrl;
+        if (http.strayAt(base_url, host)) {
             return error.InvalidBaseUrl;
         }
 
