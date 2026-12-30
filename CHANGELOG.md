@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 2.3.0 are described by their release commits.
 
+## 3.6.2 - 2026-12-30
+
+### Fixes
+
+- Take an upper-case HTTPS:// in a base URL or a download link ([`bbb5594`](https://github.com/internetdata/sdk-zig/commit/bbb559464702db7ff69bfad8b8699d418d199813))
+- Refuse a base URL with any bare @ past its host ([`45bf973`](https://github.com/internetdata/sdk-zig/commit/45bf9737ab077124327696aacd58127f43824b14))
+- Take the published spec of 2026-12-29: new words for a low ISP proxy confidence ([`0439251`](https://github.com/internetdata/sdk-zig/commit/04392513e201041a8d1ad1752ca1f708aad86287))
+
 ## 3.6.1 - 2026-12-29
 
 ### Fixes
